@@ -2242,6 +2242,13 @@ export class GameEngine {
       flashbangCount: this.flashbangCount,
       breachFlash: this.breachFlash,
       lastCallout: this.lastCallout,
+      flashlightOn: false,
+      lightingMode: 'default',
+      pauseOpen: false,
+      killFeed: [],
+      stamina: 100,
+      isSprinting: false,
+      activeWeaponCategory: def.category,
     });
   }
 

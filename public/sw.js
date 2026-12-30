@@ -1,5 +1,5 @@
-const CACHE_NAME = 'lolzbox-v1';
-const CORE_ASSETS = ['/', '/index.html', '/manifest.json', '/icon.svg'];
+const CACHE_NAME = 'lolzbox-v2';
+const CORE_ASSETS = ['/', '/index.html', '/manifest.json', '/app-icon.jpg', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

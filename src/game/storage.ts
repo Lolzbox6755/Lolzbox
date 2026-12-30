@@ -2,6 +2,7 @@ import { DEFAULT_CHARACTER } from './characterData';
 import { DEFAULT_MODS } from './modsData';
 import { createInitialAttachmentsMap } from './weaponsData';
 import type {
+  CareerStats,
   CharacterConfig,
   GameMode,
   GameSettings,
@@ -19,7 +20,17 @@ export interface SaveState {
   gameMode: GameMode;
   settings: GameSettings;
   mods: ModsState;
+  stats: CareerStats;
 }
+
+export const DEFAULT_STATS: CareerStats = {
+  totalKills: 0,
+  totalHeadshots: 0,
+  totalArrests: 0,
+  totalOperations: 0,
+  totalShotsFired: 0,
+  bestSwatScore: 0,
+};
 
 const STORAGE_KEY = 'lolzbox_save_v2';
 
@@ -51,6 +62,7 @@ export function createDefaultSave(): SaveState {
     gameMode: 'standard',
     settings: { ...DEFAULT_SETTINGS },
     mods: { ...DEFAULT_MODS },
+    stats: { ...DEFAULT_STATS },
   };
 }
 
@@ -74,6 +86,7 @@ export function loadSaveState(): SaveState {
           : 'standard',
       settings: { ...fallback.settings, ...(parsed.settings ?? {}) },
       mods: { ...fallback.mods, ...(parsed.mods ?? {}) },
+      stats: { ...fallback.stats, ...(parsed.stats ?? {}) },
     };
   } catch {
     return fallback;

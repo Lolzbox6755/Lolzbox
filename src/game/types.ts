@@ -15,6 +15,22 @@ export type GameMode = 'standard' | 'sandbox' | 'swat' | 'scenarios';
 
 export type DummyBehaviorMode = 'mixed' | 'calm' | 'panic' | 'hostile' | 'static';
 export type DummyRole = 'default' | 'criminal' | 'hostage';
+export type LightingMode = 'default' | 'dusk' | 'night' | 'clear';
+
+export interface CareerStats {
+  totalKills: number;
+  totalHeadshots: number;
+  totalArrests: number;
+  totalOperations: number;
+  totalShotsFired: number;
+  bestSwatScore: number;
+}
+
+export interface KillFeedEntry {
+  id: number;
+  text: string;
+  tone: 'kill' | 'headshot' | 'arrest' | 'civilian' | 'info';
+}
 
 export type WeaponId =
   | 'ak47'
@@ -297,6 +313,14 @@ export interface HudTelemetry {
   flashbangCount: number;
   breachFlash: number;
   lastCallout: string;
+  // Extra tactical features
+  flashlightOn: boolean;
+  lightingMode: LightingMode;
+  pauseOpen: boolean;
+  killFeed: KillFeedEntry[];
+  stamina: number;
+  isSprinting: boolean;
+  activeWeaponCategory: WeaponCategory;
 }
 
 export interface WeaponRuntimeStats {

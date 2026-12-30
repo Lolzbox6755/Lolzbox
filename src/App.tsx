@@ -97,6 +97,13 @@ const INITIAL_HUD: HudTelemetry = {
   flashbangCount: 3,
   breachFlash: 0,
   lastCallout: '',
+  flashlightOn: false,
+  lightingMode: 'default',
+  pauseOpen: false,
+  killFeed: [],
+  stamina: 100,
+  isSprinting: false,
+  activeWeaponCategory: 'rifle',
 };
 
 export default function App() {
