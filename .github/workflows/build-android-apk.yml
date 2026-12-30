@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     name: Build Lolzbox Debug APK
@@ -41,6 +44,54 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Embed custom Lolzbox launcher icon into APK
+        run: |
+          if [ -f "public/app-icon.jpg" ]; then
+            python3 -m pip install --break-system-packages --quiet pillow || pip3 install --quiet pillow
+            python3 - <<'PY'
+          import os, shutil
+          from PIL import Image, ImageDraw
+
+          src = Image.open("public/app-icon.jpg").convert("RGBA")
+          w, h = src.size
+          side = min(w, h)
+          src = src.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
+
+          res_dir = "android/app/src/main/res"
+          anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
+          if os.path.isdir(anydpi):
+              shutil.rmtree(anydpi)
+
+          densities = {
+              "mipmap-mdpi": (48, 108),
+              "mipmap-hdpi": (72, 162),
+              "mipmap-xhdpi": (96, 216),
+              "mipmap-xxhdpi": (144, 324),
+              "mipmap-xxxhdpi": (192, 432),
+          }
+
+          for folder, (size, fg_size) in densities.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+
+              sq = src.resize((size, size), Image.LANCZOS)
+              sq.save(os.path.join(out_dir, "ic_launcher.png"))
+
+              mask = Image.new("L", (size, size), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+              rd = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              rd.paste(sq, (0, 0), mask)
+              rd.save(os.path.join(out_dir, "ic_launcher_round.png"))
+
+              fg = Image.new("RGBA", (fg_size, fg_size), (11, 13, 16, 255))
+              inner = int(fg_size * 0.72)
+              fg_icon = src.resize((inner, inner), Image.LANCZOS)
+              off = (fg_size - inner) // 2
+              fg.paste(fg_icon, (off, off), fg_icon)
+              fg.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
+          PY
+          fi
+
       - name: Configure landscape fullscreen orientation
         run: |
           node -e '
@@ -69,10 +120,26 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
+      - name: Rename APK for download
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Lolzbox.apk
+
       - name: Upload Lolzbox APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Lolzbox-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: Lolzbox.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish APK to GitHub Releases page
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Lolzbox Android APK (Latest)
+          body: |
+            Download **Lolzbox.apk** directly below and install it on your Android phone (allow unknown sources if prompted).
+            To customize the app icon, replace `public/app-icon.jpg` and push to trigger a rebuild.
+          files: Lolzbox.apk
+          make_latest: true
+          draft: false
+          prerelease: false

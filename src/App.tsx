@@ -170,20 +170,20 @@ export default function App() {
 
       {/* Main Menu Overlay */}
       {screen === 'menu' && (
-        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-8 sm:p-12 bg-gradient-to-r from-[#0b0d10]/88 via-[#0b0d10]/45 to-transparent">
+        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between menu-shell overflow-y-auto scroll-sleek bg-gradient-to-r from-[#0b0d10]/88 via-[#0b0d10]/48 to-transparent">
           <div className="max-w-lg animate-panel-in">
-            <h1 className="font-display text-7xl sm:text-8xl font-bold tracking-tight text-white leading-none">
+            <h1 className="font-display menu-title font-bold tracking-tight text-white leading-none">
               Lolzbox
             </h1>
-            <p className="text-sm sm:text-base text-[#cbd5e1] mt-3 max-w-sm leading-relaxed">
+            <p className="menu-desc text-sm sm:text-base text-[#cbd5e1] mt-3 max-w-sm leading-relaxed">
               Low-poly tactical ragdoll sandbox. Gear up, customize your weapons, pack your bag, and deploy across six arenas.
             </p>
 
-            {/* Primary Menu Buttons */}
-            <div className="mt-9 flex flex-col gap-3 max-w-[290px] pointer-events-auto">
+            {/* Primary Menu Buttons (auto 2-column compact grid on sideways phones) */}
+            <div className="mt-8 menu-actions pointer-events-auto">
               <button
                 onClick={() => navigate('loadout')}
-                className="flex items-center justify-between px-6 py-4 rounded-md bg-[#e85d04] hover:bg-[#f97316] text-white font-semibold text-base transition-colors"
+                className="menu-btn-primary flex items-center justify-between px-6 py-4 rounded-md bg-[#e85d04] hover:bg-[#f97316] text-white font-semibold text-base transition-colors whitespace-nowrap"
               >
                 <span className="flex items-center gap-3">
                   <Play className="w-5 h-5 fill-current" />
@@ -196,43 +196,43 @@ export default function App() {
 
               <button
                 onClick={() => navigate('character')}
-                className="flex items-center gap-3 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors"
+                className="menu-btn-secondary flex items-center gap-2.5 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors whitespace-nowrap"
               >
-                <User className="w-4 h-4 text-[#e85d04]" />
+                <User className="w-4 h-4 text-[#e85d04] shrink-0" />
                 Character Design
               </button>
 
               <button
                 onClick={() => handleOpenGunsmithFor(save.loadout[0] ?? 'ak47')}
-                className="flex items-center gap-3 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors"
+                className="menu-btn-secondary flex items-center gap-2.5 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors whitespace-nowrap"
               >
-                <Wrench className="w-4 h-4 text-[#e85d04]" />
+                <Wrench className="w-4 h-4 text-[#e85d04] shrink-0" />
                 Gunsmith & Range
               </button>
 
               <button
                 onClick={() => navigate('settings')}
-                className="flex items-center gap-3 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors"
+                className="menu-btn-secondary flex items-center gap-2.5 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors whitespace-nowrap"
               >
-                <Settings className="w-4 h-4 text-[#9ca3af]" />
+                <Settings className="w-4 h-4 text-[#9ca3af] shrink-0" />
                 Settings
               </button>
 
               <button
                 onClick={() => navigate('export')}
-                className="flex items-center gap-3 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors"
+                className="menu-btn-secondary flex items-center gap-2.5 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors whitespace-nowrap"
               >
-                <Download className="w-4 h-4 text-[#9ca3af]" />
+                <Download className="w-4 h-4 text-[#9ca3af] shrink-0" />
                 Export & Install
               </button>
             </div>
           </div>
 
-          <div className="flex items-end justify-between text-xs text-[#9ca3af]">
-            <div className="font-mono-num">
+          <div className="flex items-end justify-between text-xs text-[#9ca3af] pt-2">
+            <div className="font-mono-num truncate">
               Primary: {WEAPON_MAP[save.loadout[0] ?? 'ak47'].name} · {save.character.bodyCamEnabled ? 'Body Cam On' : 'Body Cam Off'}
             </div>
-            <div className="hidden sm:block">Drag operator to rotate</div>
+            <div className="hidden sm:block shrink-0">Drag operator to rotate</div>
           </div>
         </div>
       )}

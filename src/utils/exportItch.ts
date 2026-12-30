@@ -26,6 +26,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     name: Build Lolzbox Debug APK
@@ -62,6 +65,54 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Embed custom Lolzbox launcher icon into APK
+        run: |
+          if [ -f "public/app-icon.jpg" ]; then
+            python3 -m pip install --break-system-packages --quiet pillow || pip3 install --quiet pillow
+            python3 - <<'PY'
+          import os, shutil
+          from PIL import Image, ImageDraw
+
+          src = Image.open("public/app-icon.jpg").convert("RGBA")
+          w, h = src.size
+          side = min(w, h)
+          src = src.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
+
+          res_dir = "android/app/src/main/res"
+          anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
+          if os.path.isdir(anydpi):
+              shutil.rmtree(anydpi)
+
+          densities = {
+              "mipmap-mdpi": (48, 108),
+              "mipmap-hdpi": (72, 162),
+              "mipmap-xhdpi": (96, 216),
+              "mipmap-xxhdpi": (144, 324),
+              "mipmap-xxxhdpi": (192, 432),
+          }
+
+          for folder, (size, fg_size) in densities.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+
+              sq = src.resize((size, size), Image.LANCZOS)
+              sq.save(os.path.join(out_dir, "ic_launcher.png"))
+
+              mask = Image.new("L", (size, size), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+              rd = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              rd.paste(sq, (0, 0), mask)
+              rd.save(os.path.join(out_dir, "ic_launcher_round.png"))
+
+              fg = Image.new("RGBA", (fg_size, fg_size), (11, 13, 16, 255))
+              inner = int(fg_size * 0.72)
+              fg_icon = src.resize((inner, inner), Image.LANCZOS)
+              off = (fg_size - inner) // 2
+              fg.paste(fg_icon, (off, off), fg_icon)
+              fg.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
+          PY
+          fi
+
       - name: Configure landscape fullscreen orientation
         run: |
           node -e '
@@ -90,28 +141,43 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
+      - name: Rename APK for download
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Lolzbox.apk
+
       - name: Upload Lolzbox APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Lolzbox-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: Lolzbox.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish APK to GitHub Releases page
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Lolzbox Android APK (Latest)
+          body: |
+            Download **Lolzbox.apk** directly below and install it on your Android phone (allow unknown sources if prompted).
+            To customize the app icon, replace \`public/app-icon.jpg\` and push to trigger a rebuild.
+          files: Lolzbox.apk
+          make_latest: true
+          draft: false
+          prerelease: false
 `;
 
 const ANDROID_APK_GUIDE = `# Building Lolzbox as an Android APK
 
 A signed native \`.apk\` binary cannot be compiled inside a web browser sandbox,
-so choose any of these three real ways to get Lolzbox on Android:
+so choose any of these real ways to get Lolzbox on Android:
 
-## Option 1 — Cloud APK via GitHub Actions (Recommended, No Android Studio)
+## Option 1 — Cloud APK via GitHub Releases (Recommended, No Android Studio)
 1. Push / sync this project to a GitHub repository.
-2. GitHub automatically runs \`.github/workflows/build-android-apk.yml\` (~3-5 minutes).
-3. Open the **Actions** tab on GitHub -> click the latest **Build Android APK** run.
-4. Scroll to **Artifacts** -> download **Lolzbox-debug-apk**.
-5. Unzip it to get \`app-debug.apk\`, transfer it to your Android phone, and install it.
+2. GitHub automatically runs \`.github/workflows/build-android-apk.yml\` (~3-5 minutes), embeds \`public/app-icon.jpg\` as the launcher icon, and compiles the app.
+3. Open your main GitHub repository page -> click **Releases** on the right sidebar -> download **Lolzbox.apk** directly! (It is also saved under **Actions** -> **Artifacts**.)
+4. Transfer \`Lolzbox.apk\` to your Android phone and install it.
 
-(For Google Play publishing later, add a release keystore and run \`./gradlew assembleRelease\`.)
+To swap the app icon anytime, replace \`public/app-icon.jpg\` and push to GitHub.
 
 ## Option 2 — Instant Android Install (No PC Required)
 1. Open your deployed Lolzbox URL in Google Chrome on Android.
@@ -184,6 +250,7 @@ export async function downloadItchZip(onProgress?: (p: ExportProgress) => void):
   }
 
   assetUrls.add('/manifest.json');
+  assetUrls.add('/app-icon.jpg');
   assetUrls.add('/icon.svg');
   assetUrls.add('/sw.js');
   MAPS.forEach((m) => assetUrls.add(normalizeFetchPath(m.previewImage)));
@@ -235,6 +302,8 @@ export async function downloadAndroidConfigPack(): Promise<void> {
 
   const manifestRes = await fetch('/manifest.json');
   if (manifestRes.ok) zip.file('manifest.json', await manifestRes.blob());
+  const appIconRes = await fetch('/app-icon.jpg');
+  if (appIconRes.ok) zip.file('public/app-icon.jpg', await appIconRes.blob());
   const iconRes = await fetch('/icon.svg');
   if (iconRes.ok) zip.file('icon.svg', await iconRes.blob());
 

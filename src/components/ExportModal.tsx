@@ -88,18 +88,18 @@ export function ExportModal({ onBack }: Props) {
     },
     {
       num: '02.',
-      title: 'Wait for the Cloud APK Build',
-      desc: 'GitHub automatically runs the included Build Android APK workflow on Ubuntu with Java 21, locks landscape fullscreen, and compiles the app (~3–5 minutes).',
+      title: 'Auto-Build & Publish to GitHub Releases',
+      desc: 'GitHub compiles the app on Ubuntu with Java 21, embeds the custom Lolzbox icon into every Android density, locks landscape fullscreen, and posts Lolzbox.apk directly on your repo page under Releases (~3–5 min).',
     },
     {
       num: '03.',
-      title: 'Download the APK Artifact',
-      desc: 'Open the Actions tab in your GitHub repository, click the completed Build Android APK run, and scroll to Artifacts to download Lolzbox-debug-apk.',
+      title: 'Download Straight From the Repo Page',
+      desc: 'Open your GitHub repository homepage, click Releases on the right side, and tap Lolzbox.apk to download directly (also available under Actions → Artifacts).',
     },
     {
       num: '04.',
       title: 'Install on Your Android Phone',
-      desc: 'Unzip the download to get app-debug.apk, copy it to your phone, tap it, and allow installing from unknown sources if prompted.',
+      desc: 'Tap Lolzbox.apk on your phone and allow installing from unknown sources if prompted.',
     },
   ];
 
@@ -199,8 +199,22 @@ export function ExportModal({ onBack }: Props) {
                 </div>
               </div>
 
+              <div className="p-4 sm:p-5 rounded-lg bg-[#12151b] border border-white/10 flex items-center gap-4">
+                <img
+                  src="./app-icon.jpg"
+                  alt="Lolzbox app icon"
+                  className="w-16 h-16 rounded-xl object-cover border border-white/15 shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white">Embedded APK & Home Screen Icon</div>
+                  <p className="text-xs text-[#9ca3af] mt-1 leading-relaxed">
+                    GitHub automatically converts <span className="font-mono-num text-white">public/app-icon.jpg</span> into all Android launcher icon sizes. Replace that file and push to swap the icon anytime.
+                  </p>
+                </div>
+              </div>
+
               <div className="p-4 rounded-lg bg-[#12151b] border border-white/8 text-xs text-[#9ca3af] leading-relaxed">
-                Signed native <span className="font-mono-num text-white">.apk</span> files cannot be compiled directly inside a web browser. This project already includes <span className="font-mono-num text-white">capacitor.config.json</span> and <span className="font-mono-num text-white">.github/workflows/build-android-apk.yml</span> so pushing to GitHub triggers the build automatically.
+                Signed native <span className="font-mono-num text-white">.apk</span> files cannot be compiled directly inside a web browser. This project already includes <span className="font-mono-num text-white">capacitor.config.json</span> and <span className="font-mono-num text-white">.github/workflows/build-android-apk.yml</span> so pushing to GitHub publishes <span className="font-mono-num text-white">Lolzbox.apk</span> directly on your Releases page.
               </div>
             </div>
           )}
