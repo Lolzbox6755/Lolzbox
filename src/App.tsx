@@ -12,12 +12,17 @@ import { GameHud } from './components/GameHud';
 import { GunsmithMenu } from './components/GunsmithMenu';
 import { LoadoutSelector } from './components/LoadoutSelector';
 import { MapSelector } from './components/MapSelector';
+import { ModeSelector } from './components/ModeSelector';
 import { SettingsMenu } from './components/SettingsMenu';
 import { GameEngine } from './game/GameEngine';
+import { SANDBOX_MAPS, STANDARD_MAPS } from './game/mapsData';
+import type { DummyPersonality } from './game/ragdoll';
 import { loadSaveState, persistSaveState, type SaveState } from './game/storage';
 import { WEAPON_MAP } from './game/weaponsData';
 import type {
   CharacterConfig,
+  DummyBehaviorMode,
+  GameMode,
   GameSettings,
   HudTelemetry,
   MapId,
@@ -52,6 +57,12 @@ const INITIAL_HUD: HudTelemetry = {
   suppressed: false,
   lastHitZone: '',
   fireHint: '',
+  gameMode: 'standard',
+  dummyBehavior: 'mixed',
+  playerHp: 100,
+  playerMaxHp: 100,
+  playerHurtFlash: 0,
+  speechBubbles: [],
 };
 
 export default function App() {
@@ -112,6 +123,29 @@ export default function App() {
   const handleSettingsChange = (settings: GameSettings) => {
     setSave((prev) => ({ ...prev, settings }));
     engineRef.current?.updateSettings(settings);
+  };
+
+  const handleSelectGameMode = (gameMode: GameMode, goToLoadout = false) => {
+    setSave((prev) => {
+      const validList = gameMode === 'sandbox' ? SANDBOX_MAPS : STANDARD_MAPS;
+      const nextMap = validList.some((m) => m.id === prev.lastMap) ? prev.lastMap : validList[0].id;
+      return { ...prev, gameMode, lastMap: nextMap };
+    });
+    engineRef.current?.setGameMode(gameMode);
+    if (goToLoadout) navigate('loadout');
+  };
+
+  const handleSetDummyBehavior = (dummyBehavior: DummyBehaviorMode) => {
+    setSave((prev) => ({ ...prev, settings: { ...prev.settings, dummyBehavior } }));
+    engineRef.current?.setDummyBehavior(dummyBehavior);
+  };
+
+  const handleToggleDummyVoices = () => {
+    setSave((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, dummyVoices: !prev.settings.dummyVoices },
+    }));
+    engineRef.current?.toggleDummyVoices();
   };
 
   const handleToggleLoadoutWeapon = (id: WeaponId) => {
@@ -176,14 +210,14 @@ export default function App() {
               Lolzbox
             </h1>
             <p className="menu-desc text-sm sm:text-base text-[#cbd5e1] mt-3 max-w-sm leading-relaxed">
-              Low-poly tactical ragdoll sandbox. Gear up, customize your weapons, pack your bag, and deploy across six arenas.
+              Realistic tactical ragdoll sandbox. Gear up, customize firearms, pack your bag, and deploy across eleven arenas &amp; Sandbox mode.
             </p>
 
             {/* Primary Menu Buttons (auto 2-column compact grid on sideways phones) */}
             <div className="mt-8 menu-actions pointer-events-auto">
               <button
-                onClick={() => navigate('loadout')}
-                className="menu-btn-primary flex items-center justify-between px-6 py-4 rounded-md bg-[#e85d04] hover:bg-[#f97316] text-white font-semibold text-base transition-colors whitespace-nowrap"
+                onClick={() => navigate('mode')}
+                className="menu-btn-primary flex items-center justify-between px-6 py-4 rounded-sm bg-[#e85d04] hover:bg-[#f97316] text-white font-semibold text-base transition-colors whitespace-nowrap"
               >
                 <span className="flex items-center gap-3">
                   <Play className="w-5 h-5 fill-current" />
@@ -245,6 +279,14 @@ export default function App() {
         />
       )}
 
+      {screen === 'mode' && (
+        <ModeSelector
+          selectedMode={save.gameMode}
+          onSelectMode={(mode) => handleSelectGameMode(mode, true)}
+          onBack={() => navigate('menu')}
+        />
+      )}
+
       {screen === 'loadout' && (
         <LoadoutSelector
           loadout={save.loadout}
@@ -252,7 +294,7 @@ export default function App() {
           onToggleWeapon={handleToggleLoadoutWeapon}
           onCustomize={handleOpenGunsmithFor}
           onContinueToMaps={() => navigate('maps')}
-          onBack={() => navigate('menu')}
+          onBack={() => navigate('mode')}
         />
       )}
 
@@ -272,8 +314,10 @@ export default function App() {
 
       {screen === 'maps' && (
         <MapSelector
+          gameMode={save.gameMode}
           selectedMap={save.lastMap}
           onSelectMap={(id) => setSave((prev) => ({ ...prev, lastMap: id }))}
+          onSwitchMode={(mode) => handleSelectGameMode(mode, false)}
           onDeploy={handleDeploy}
           onBack={() => navigate('loadout')}
         />
@@ -298,7 +342,9 @@ export default function App() {
           settings={save.settings}
           onToggleBag={() => engineRef.current?.toggleBag()}
           onSwitchWeapon={(slot) => engineRef.current?.switchSlot(slot)}
-          onSpawnDummy={() => engineRef.current?.spawnDummyInFront()}
+          onSpawnDummy={(personality?: DummyPersonality) => engineRef.current?.spawnDummyInFront(personality)}
+          onSetDummyBehavior={handleSetDummyBehavior}
+          onToggleDummyVoices={handleToggleDummyVoices}
           onResetScene={() => engineRef.current?.resetDummiesAndBlood()}
           onRestock={() => engineRef.current?.restockAmmo()}
           onToggleSlowMo={() => engineRef.current?.toggleSlowMo()}

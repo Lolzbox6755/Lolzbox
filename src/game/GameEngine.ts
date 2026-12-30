@@ -3,15 +3,19 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { TacticalAudio } from './audio';
 import { buildCharacterModel } from './characterModel';
 import { buildMap, type BuiltMap } from './mapBuilder';
-import { GoreSystem, RagdollDummy, type BodyZone } from './ragdoll';
+import { GoreSystem, NODE_HEAD, RagdollDummy, type BodyZone, type DummyPersonality } from './ragdoll';
+import { MAP_LOOKUP } from './mapsData';
 import { buildWeaponModel, type BuiltWeaponModel } from './weaponModels';
 import { computeWeaponStats, WEAPON_MAP } from './weaponsData';
 import type {
   CharacterConfig,
+  DummyBehaviorMode,
+  GameMode,
   GameSettings,
   HudTelemetry,
   MapId,
   ScreenId,
+  SpeechBubbleData,
   WeaponAttachments,
   WeaponId,
 } from './types';
@@ -156,6 +160,11 @@ export class GameEngine {
   private droppedMags: DroppedMag[] = [];
 
   // Gameplay stats / flags
+  private gameMode: GameMode = 'standard';
+  private playerHp = 100;
+  private playerMaxHp = 100;
+  private playerHurtFlash = 0;
+  private playerRegenDelay = 0;
   private isSlowMo = false;
   private bagOpen = false;
   private kills = 0;
@@ -170,6 +179,7 @@ export class GameEngine {
   private raycaster = new THREE.Raycaster();
   private touchMoveVec = { x: 0, y: 0 };
   private touchLookDelta = { x: 0, y: 0 };
+  private projVec = new THREE.Vector3();
 
   constructor(
     container: HTMLElement,
@@ -253,13 +263,21 @@ export class GameEngine {
     this.sparkMesh.count = 0;
     this.scene.add(this.sparkMesh);
 
-    // Viewmodel setup attached to camera
+    // Upgraded spiky star muzzle flash + brighter warm blast light
     this.muzzleFlashMesh = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.095, 0),
-      new THREE.MeshBasicMaterial({ color: '#ffcf6b', transparent: true, opacity: 0.92 })
+      new THREE.OctahedronGeometry(0.125, 0),
+      new THREE.MeshBasicMaterial({ color: '#ffdd82', transparent: true, opacity: 0.94, blending: THREE.AdditiveBlending, depthWrite: false })
     );
+    const spikeA = new THREE.Mesh(
+      new THREE.ConeGeometry(0.045, 0.28, 5),
+      new THREE.MeshBasicMaterial({ color: '#fff3c4', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    spikeA.rotation.x = Math.PI / 2;
+    const spikeB = spikeA.clone();
+    spikeB.rotation.set(0, 0, Math.PI / 2);
+    this.muzzleFlashMesh.add(spikeA, spikeB);
     this.muzzleFlashMesh.visible = false;
-    this.muzzleLight = new THREE.PointLight(0xffb55a, 0, 8);
+    this.muzzleLight = new THREE.PointLight(0xffb14d, 0, 12);
     this.viewModelGroup.add(this.muzzleFlashMesh, this.muzzleLight);
     this.camera.add(this.viewModelGroup);
 
@@ -325,7 +343,7 @@ export class GameEngine {
 
   private handlePointerDown = (e: PointerEvent): void => {
     this.audio.unlock();
-    if (this.mode === 'character' || this.mode === 'gunsmith' || this.mode === 'menu' || this.mode === 'loadout') {
+    if (this.mode === 'character' || this.mode === 'gunsmith' || this.mode === 'menu' || this.mode === 'loadout' || this.mode === 'mode') {
       this.isDraggingShowcase = true;
       this.lastDragX = e.clientX;
       this.lastDragY = e.clientY;
@@ -356,7 +374,7 @@ export class GameEngine {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
-    if (this.isDraggingShowcase && (this.mode === 'character' || this.mode === 'gunsmith' || this.mode === 'menu' || this.mode === 'loadout')) {
+    if (this.isDraggingShowcase && (this.mode === 'character' || this.mode === 'gunsmith' || this.mode === 'menu' || this.mode === 'loadout' || this.mode === 'mode')) {
       const dx = e.clientX - this.lastDragX;
       const dy = e.clientY - this.lastDragY;
       this.lastDragX = e.clientX;
@@ -474,6 +492,21 @@ export class GameEngine {
     this.rebuildShowcaseCharacter();
   }
 
+  public setGameMode(mode: GameMode): void {
+    this.gameMode = mode;
+    this.emitHud();
+  }
+
+  public setDummyBehavior(behavior: DummyBehaviorMode): void {
+    this.settings = { ...this.settings, dummyBehavior: behavior };
+    this.emitHud();
+  }
+
+  public toggleDummyVoices(): void {
+    this.settings = { ...this.settings, dummyVoices: !this.settings.dummyVoices };
+    this.emitHud();
+  }
+
   public updateSettings(settings: GameSettings): void {
     this.settings = settings;
     this.audio.setVolumes(settings.masterVolume, settings.sfxVolume);
@@ -556,6 +589,8 @@ export class GameEngine {
   public deployMap(mapId: MapId): void {
     this.clearCurrentMap();
     this.mapId = mapId;
+    const mapDef = MAP_LOOKUP[mapId];
+    this.audio.setAcousticProfile(mapDef.acousticProfile);
     this.map = buildMap(mapId, this.scene, this.settings.shadowQuality, this.isSoftwareGl);
     this.gore = new GoreSystem(this.scene);
 
@@ -571,6 +606,9 @@ export class GameEngine {
     this.kills = 0;
     this.headshots = 0;
     this.rangeScore = 0;
+    this.playerHp = this.playerMaxHp;
+    this.playerHurtFlash = 0;
+    this.playerRegenDelay = 0;
     this.isSlowMo = false;
     this.bagOpen = false;
     this.lastHitZone = '';
@@ -672,13 +710,13 @@ export class GameEngine {
     this.emitHud();
   }
 
-  public spawnDummyInFront(): void {
+  public spawnDummyInFront(personality?: DummyPersonality): void {
     if (!this.map) return;
     const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const pos = new THREE.Vector3(this.playerPos.x, 0, this.playerPos.z).addScaledVector(forward, 5.2);
     pos.x = THREE.MathUtils.clamp(pos.x, this.map.bounds.minX + 1.2, this.map.bounds.maxX - 1.2);
     pos.z = THREE.MathUtils.clamp(pos.z, this.map.bounds.minZ + 1.2, this.map.bounds.maxZ - 1.2);
-    const d = new RagdollDummy(this.nextDummyId++, pos, this.yaw + Math.PI, this.dummies.length);
+    const d = new RagdollDummy(this.nextDummyId++, pos, this.yaw + Math.PI, this.dummies.length, personality);
     this.dummies.push(d);
     this.scene.add(d.group);
     this.emitHud();
@@ -778,6 +816,10 @@ export class GameEngine {
     const timeScale = this.isSlowMo ? this.settings.slowMoStrength : 1;
     this.fireCooldown = 60 / def.fireRate;
     this.audio.playGunshot(def.category, comp.isSuppressed, def.id, timeScale);
+    // Notify nearby AI dummies of gunfire (suppressed shots have much shorter hearing range!)
+    for (let i = 0; i < this.dummies.length; i++) {
+      this.dummies[i].onHearGunshot(this.playerPos, !comp.isSuppressed, this.handleDummySpeak);
+    }
 
     // Muzzle flash & recoil kick
     this.recoilKick = Math.min(0.14, this.recoilKick + (def.category === 'shotgun' ? 0.11 : def.category === 'sniper' ? 0.12 : 0.036));
@@ -794,11 +836,11 @@ export class GameEngine {
       this.muzzleFlashMesh.position.copy(this.viewModel.muzzlePoint.position);
       this.muzzleFlashMesh.visible = true;
       this.muzzleFlashMesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-      const s = def.category === 'shotgun' || def.category === 'sniper' ? 1.5 : 1.0;
+      const s = def.category === 'shotgun' || def.category === 'sniper' ? 1.85 : 1.22;
       this.muzzleFlashMesh.scale.setScalar(s);
       this.muzzleLight.position.copy(this.viewModel.muzzlePoint.position);
-      this.muzzleLight.intensity = 4.5;
-      this.muzzleFlashTimer = 0.048;
+      this.muzzleLight.intensity = 6.8;
+      this.muzzleFlashTimer = 0.052;
     }
 
     if (this.settings.shellCasings && this.viewModel) {
@@ -849,7 +891,8 @@ export class GameEngine {
             def.knockback,
             allowDismember,
             this.settings.goreLevel,
-            hit.object as THREE.Mesh
+            hit.object as THREE.Mesh,
+            this.handleDummySpeak
           );
 
           this.gore?.spawnImpactBlood(
@@ -862,6 +905,7 @@ export class GameEngine {
           );
 
           if (result.dismembered && result.detachedMesh && result.detachedPos) {
+            this.audio.playBoneCrunch();
             this.gore?.addGib(result.detachedMesh, result.detachedPos, rayDir, 6.2 + Math.random() * 3.5);
           }
 
@@ -1111,7 +1155,7 @@ export class GameEngine {
         this.footstepAccum += moveDist;
         if (this.footstepAccum > (sprinting ? 2.5 : 2.1)) {
           this.footstepAccum = 0;
-          this.audio.playFootstep(this.mapId === 'mall' ? 'tile' : this.mapId === 'grocery' ? 'linoleum' : 'concrete');
+          this.audio.playFootstep(MAP_LOOKUP[this.mapId].surfaceType);
         }
       } else {
         this.bobTimer = THREE.MathUtils.damp(this.bobTimer, 0, 5, rawDt);
@@ -1330,9 +1374,49 @@ export class GameEngine {
       });
     }
 
-    // Step articulated ragdolls & gore
+    // Player HP regen & hurt vignette fade
+    if (this.playerHurtFlash > 0) {
+      this.playerHurtFlash = Math.max(0, this.playerHurtFlash - rawDt * 1.9);
+    }
+    if (this.playerRegenDelay > 0) {
+      this.playerRegenDelay = Math.max(0, this.playerRegenDelay - rawDt);
+    } else if (this.playerHp < this.playerMaxHp) {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + rawDt * 14);
+    }
+
+    // Center raycast so dummies can tell when player aims a threat directly at them
+    let aimedDummyId: number | null = null;
+    if (!this.bagOpen && this.dummies.length > 0 && this.settings.dummyBehavior !== 'static') {
+      const dummyMeshes: THREE.Object3D[] = [];
+      for (let i = 0; i < this.dummies.length; i++) {
+        if (this.dummies[i].isAlive) dummyMeshes.push(...this.dummies[i].hitMeshes);
+      }
+      if (dummyMeshes.length > 0) {
+        this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+        this.raycaster.far = 28;
+        const aimHit = this.raycaster.intersectObjects(dummyMeshes, false)[0];
+        if (aimHit?.object.userData?.dummy) {
+          aimedDummyId = (aimHit.object.userData.dummy as RagdollDummy).id;
+        }
+      }
+    }
+
+    // Update AI brains & step articulated ragdolls + gore
     const colliders = this.map?.colliders ?? [];
+    const bounds = this.map?.bounds ?? { minX: -24, maxX: 24, minZ: -24, maxZ: 24 };
+    const aiCtx = {
+      playerPos: this.playerPos,
+      playerYaw: this.yaw,
+      playerAimingAtDummyId: aimedDummyId,
+      colliders,
+      bounds,
+      allDummies: this.dummies,
+      behaviorMode: this.settings.dummyBehavior,
+      onDummySpeak: this.handleDummySpeak,
+      onDummyAttackPlayer: this.handleDummyAttackPlayer,
+    };
     for (let i = 0; i < this.dummies.length; i++) {
+      this.dummies[i].updateAI(simDt, aiCtx);
       this.dummies[i].step(simDt, colliders, 0);
     }
     this.gore?.update(simDt, this.settings.bloodDecals, this.dummies, this.settings.goreLevel);
@@ -1434,6 +1518,79 @@ export class GameEngine {
     return false;
   }
 
+  private handleDummySpeak = (
+    dummy: RagdollDummy,
+    text: string,
+    mood: 'calm' | 'panic' | 'hostile' | 'pain'
+  ): void => {
+    this.audio.speakLine(text, mood, this.settings.dummyVoices, dummy.voicePitchOffset);
+  };
+
+  private handleDummyAttackPlayer = (
+    dummy: RagdollDummy,
+    damage: number,
+    isRanged: boolean,
+    muzzlePos: THREE.Vector3
+  ): void => {
+    if (this.mode !== 'playing' || this.bagOpen) return;
+    const dist = dummy.worldPos.distanceTo(this.playerPos);
+    if (isRanged) {
+      const atten = Math.max(0.18, 1 - dist / 40);
+      this.audio.playGunshot('pistol', false, 'glock18', this.isSlowMo ? this.settings.slowMoStrength : 1, atten);
+      const target = this.playerPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.9));
+      this.spawnTracer(muzzlePos, target);
+      if (Math.random() > 0.62) return; // realistic enemy miss chance
+    }
+    this.playerHp = Math.max(0, this.playerHp - damage);
+    this.playerHurtFlash = 0.85;
+    this.playerRegenDelay = 4.2;
+    this.shakeAmp = Math.min(0.08, this.shakeAmp + 0.032);
+    this.audio.playPlayerHurt();
+    if (this.playerHp <= 0) {
+      // Tactical respawn recovery so sandbox flow never soft-locks
+      this.playerHp = this.playerMaxHp;
+      if (this.map) {
+        this.playerPos.set(this.map.playerSpawn.x, 1.65, this.map.playerSpawn.z);
+        this.yaw = this.map.playerYaw;
+      }
+      this.playerHurtFlash = 1.0;
+    }
+  };
+
+  private collectSpeechBubbles(): SpeechBubbleData[] {
+    if (this.mode !== 'playing' || this.bagOpen) return [];
+    const list: { dist: number; data: SpeechBubbleData }[] = [];
+    for (let i = 0; i < this.dummies.length; i++) {
+      const d = this.dummies[i];
+      if (d.speechTimer <= 0 || !d.speechText) continue;
+      const headPos = d.nodes[NODE_HEAD].pos;
+      const dist = headPos.distanceTo(this.camera.position);
+      if (dist > 34) continue;
+      this.projVec.set(headPos.x, headPos.y + 0.44, headPos.z);
+      this.projVec.project(this.camera);
+      if (this.projVec.z >= 1 || this.projVec.z < -1) continue;
+      const sx = (this.projVec.x * 0.5 + 0.5) * 100;
+      const sy = (-this.projVec.y * 0.5 + 0.5) * 100;
+      if (sx < 4 || sx > 96 || sy < 6 || sy > 90) continue;
+      const fade = Math.min(1, d.speechTimer * 2.2);
+      const scale = THREE.MathUtils.clamp(1.12 - dist * 0.018, 0.72, 1.08);
+      list.push({
+        dist,
+        data: {
+          id: d.id,
+          text: d.speechText,
+          x: sx,
+          y: sy,
+          mood: d.speechMood,
+          opacity: fade,
+          scale,
+        },
+      });
+    }
+    list.sort((a, b) => a.dist - b.dist);
+    return list.slice(0, 5).map((item) => item.data);
+  }
+
   private emitHud(): void {
     const id = this.getCurrentWeaponId();
     const def = WEAPON_MAP[id];
@@ -1467,6 +1624,12 @@ export class GameEngine {
       suppressed: comp.isSuppressed,
       lastHitZone: this.lastHitZone,
       fireHint: this.pointerLocked ? '' : 'Click viewport to lock aim or drag to look',
+      gameMode: this.gameMode,
+      dummyBehavior: this.settings.dummyBehavior,
+      playerHp: Math.round(this.playerHp),
+      playerMaxHp: this.playerMaxHp,
+      playerHurtFlash: this.playerHurtFlash,
+      speechBubbles: this.collectSpeechBubbles(),
     });
   }
 

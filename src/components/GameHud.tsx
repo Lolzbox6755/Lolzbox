@@ -3,16 +3,27 @@ import {
   Backpack,
   Clock,
   Crosshair,
+  Heart,
   Home,
   Map as MapIcon,
   Plus,
   RefreshCw,
   RotateCcw,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { MAP_LOOKUP } from '../game/mapsData';
+import type { DummyPersonality } from '../game/ragdoll';
 import { computeWeaponStats, WEAPON_MAP } from '../game/weaponsData';
-import type { GameSettings, HudTelemetry, MapId, WeaponAttachments, WeaponId } from '../game/types';
+import type {
+  DummyBehaviorMode,
+  GameSettings,
+  HudTelemetry,
+  MapId,
+  WeaponAttachments,
+  WeaponId,
+} from '../game/types';
 
 interface Props {
   hud: HudTelemetry;
@@ -22,7 +33,9 @@ interface Props {
   settings: GameSettings;
   onToggleBag: () => void;
   onSwitchWeapon: (slotIdx: number) => void;
-  onSpawnDummy: () => void;
+  onSpawnDummy: (personality?: DummyPersonality) => void;
+  onSetDummyBehavior: (mode: DummyBehaviorMode) => void;
+  onToggleDummyVoices: () => void;
   onResetScene: () => void;
   onRestock: () => void;
   onToggleSlowMo: () => void;
@@ -44,6 +57,8 @@ export function GameHud({
   onToggleBag,
   onSwitchWeapon,
   onSpawnDummy,
+  onSetDummyBehavior,
+  onToggleDummyVoices,
   onResetScene,
   onRestock,
   onToggleSlowMo,
@@ -84,6 +99,47 @@ export function GameHud({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none select-none overflow-hidden">
+      {/* Player Damage Vignette */}
+      {hud.playerHurtFlash > 0.01 && (
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            opacity: Math.min(0.85, hud.playerHurtFlash),
+            boxShadow: 'inset 0 0 110px 42px rgba(220, 38, 38, 0.85)',
+          }}
+        />
+      )}
+
+      {/* Floating Screen-Projected Dummy Speech Bubbles */}
+      {!hud.bagOpen && hud.speechBubbles.length > 0 && (
+        <div className="absolute inset-0 pointer-events-none overflow-hidden">
+          {hud.speechBubbles.map((b) => {
+            const borderTone =
+              b.mood === 'hostile'
+                ? 'border-red-500/85 bg-[#1b0909]/92 text-red-100'
+                : b.mood === 'panic'
+                  ? 'border-amber-400/85 bg-[#1b1408]/92 text-amber-50'
+                  : b.mood === 'pain'
+                    ? 'border-red-400/90 bg-[#2b0707]/95 text-red-200'
+                    : 'border-white/25 bg-[#0b0e14]/88 text-white';
+            return (
+              <div
+                key={b.id}
+                className={`absolute px-2.5 py-1 border text-[11px] font-semibold tracking-tight whitespace-nowrap shadow-lg -translate-x-1/2 -translate-y-full ${borderTone}`}
+                style={{
+                  left: `${b.x}%`,
+                  top: `${b.y}%`,
+                  opacity: b.opacity,
+                  transform: `translate(-50%, -100%) scale(${b.scale})`,
+                }}
+              >
+                {b.text}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Body Cam Lens Overlay */}
       {hud.bodyCamActive && (
         <>
@@ -145,8 +201,8 @@ export function GameHud({
           <span className="hidden sm:inline">Slow-Mo</span>
         </button>
         <button
-          onClick={onSpawnDummy}
-          className="flex items-center gap-1.5 px-3 py-2 rounded-md bg-[#0b0d10]/78 hover:bg-[#141820] border border-white/12 text-xs font-semibold text-[#e5e7eb] transition-colors"
+          onClick={() => onSpawnDummy()}
+          className="flex items-center gap-1.5 px-3 py-2 rounded-sm bg-[#090b0f]/86 hover:bg-[#141922] border border-white/15 text-xs font-semibold text-[#e5e7eb] transition-colors"
           title="Spawn Dummy (F)"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -154,10 +210,10 @@ export function GameHud({
         </button>
         <button
           onClick={onToggleBag}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-md border text-xs font-semibold transition-colors ${
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-sm border text-xs font-semibold transition-colors ${
             hud.bagOpen
               ? 'bg-[#e85d04] border-[#e85d04] text-white'
-              : 'bg-[#0b0d10]/85 hover:bg-[#191f2a] border-[#e85d04]/70 text-white'
+              : 'bg-[#090b0f]/90 hover:bg-[#191f2a] border-[#e85d04]/75 text-white'
           }`}
         >
           <Backpack className="w-4 h-4" />
@@ -165,6 +221,58 @@ export function GameHud({
           <span className="hidden sm:inline text-white/60 font-mono-num">[B]</span>
         </button>
       </div>
+
+      {/* Sandbox Quick AI Control Strip */}
+      {hud.gameMode === 'sandbox' && !hud.bagOpen && (
+        <div className="absolute top-16 left-4 flex flex-wrap items-center gap-1.5 pointer-events-auto max-w-[92vw]">
+          <div className="flex items-center bg-[#090b0f]/88 border border-white/15 p-0.5 gap-0.5">
+            {(
+              [
+                { id: 'mixed', label: 'Mix' },
+                { id: 'calm', label: 'Calm' },
+                { id: 'panic', label: 'Run' },
+                { id: 'hostile', label: 'Fight' },
+                { id: 'static', label: 'Off' },
+              ] as { id: DummyBehaviorMode; label: string }[]
+            ).map((b) => (
+              <button
+                key={b.id}
+                onClick={() => onSetDummyBehavior(b.id)}
+                className={`px-2 py-1 text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                  hud.dummyBehavior === b.id
+                    ? b.id === 'hostile'
+                      ? 'bg-red-600 text-white'
+                      : b.id === 'panic'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-[#059669] text-white'
+                    : 'text-[#9ca3af] hover:text-white'
+                }`}
+              >
+                {b.label}
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={() => onSpawnDummy('fighter')}
+            className="px-2 py-1.5 bg-[#3a0d0d]/90 hover:bg-red-700 border border-red-500/45 text-[10px] font-bold uppercase tracking-wider text-red-100 transition-colors"
+          >
+            +Fighter
+          </button>
+          <button
+            onClick={() => onSpawnDummy('coward')}
+            className="px-2 py-1.5 bg-[#2d1e07]/90 hover:bg-amber-700 border border-amber-500/45 text-[10px] font-bold uppercase tracking-wider text-amber-100 transition-colors"
+          >
+            +Runner
+          </button>
+          <button
+            onClick={onToggleDummyVoices}
+            className="p-1.5 bg-[#090b0f]/88 hover:bg-[#191f2a] border border-white/15 text-white/85 transition-colors"
+            title="Toggle Dummy Voices"
+          >
+            {settings.dummyVoices ? <Volume2 className="w-3.5 h-3.5 text-[#34d399]" /> : <VolumeX className="w-3.5 h-3.5 text-red-400" />}
+          </button>
+        </div>
+      )}
 
       {/* Center Crosshair & Hit Marker */}
       {!hud.bagOpen && (
@@ -214,15 +322,27 @@ export function GameHud({
         </div>
       )}
 
-      {/* Bottom Right Ammo Readout */}
-      <div className="absolute bottom-5 right-5 text-right pointer-events-none">
-        <div className="font-display text-4xl font-bold text-white leading-none font-mono-num drop-shadow">
-          {hud.ammoInMag}
-          <span className="text-xl text-white/50 ml-1">/ {hud.reserveAmmo}</span>
+      {/* Bottom Right Ammo & Health Readout */}
+      <div className="absolute bottom-5 right-5 text-right pointer-events-none space-y-2">
+        <div className="flex items-center justify-end gap-2">
+          <Heart className={`w-3.5 h-3.5 ${hud.playerHp < 40 ? 'text-red-500' : 'text-[#34d399]'}`} />
+          <div className="w-28 h-1.5 bg-[#090b0f]/80 border border-white/15 overflow-hidden">
+            <div
+              className={`h-full transition-all duration-150 ${hud.playerHp < 40 ? 'bg-red-500' : 'bg-[#10b981]'}`}
+              style={{ width: `${Math.max(0, Math.min(100, (hud.playerHp / hud.playerMaxHp) * 100))}%` }}
+            />
+          </div>
+          <span className="text-[11px] font-mono-num text-white/90 w-7 text-right">{hud.playerHp}</span>
         </div>
-        <div className="text-xs font-medium text-[#d1d5db] mt-1 tracking-wide">
-          {hud.weaponName} · {hud.caliber}
-          {hud.suppressed ? ' · Suppressed' : ''}
+        <div>
+          <div className="font-display text-4xl font-bold text-white leading-none font-mono-num drop-shadow">
+            {hud.ammoInMag}
+            <span className="text-xl text-white/50 ml-1">/ {hud.reserveAmmo}</span>
+          </div>
+          <div className="text-xs font-medium text-[#d1d5db] mt-1 tracking-wide uppercase">
+            {hud.weaponName} · {hud.caliber}
+            {hud.suppressed ? ' · Suppressed' : ''}
+          </div>
         </div>
       </div>
 

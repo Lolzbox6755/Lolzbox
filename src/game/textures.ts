@@ -21,7 +21,6 @@ export function createConcreteTexture(baseHex = '#525860', repeat = 8, grid = tr
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, size, size);
 
-  // Broad tonal blotches for weathered surface breakup
   for (let i = 0; i < 42; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
@@ -36,8 +35,7 @@ export function createConcreteTexture(baseHex = '#525860', repeat = 8, grid = tr
     ctx.fill();
   }
 
-  // Fine aggregate grain
-  for (let i = 0; i < 6000; i++) {
+  for (let i = 0; i < 6500; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
     const a = 0.03 + Math.random() * 0.06;
@@ -45,7 +43,6 @@ export function createConcreteTexture(baseHex = '#525860', repeat = 8, grid = tr
     ctx.fillRect(x, y, 2 + Math.random() * 2, 2 + Math.random() * 2);
   }
 
-  // Expansion joints & subtle cracks
   if (grid) {
     ctx.strokeStyle = 'rgba(0,0,0,0.28)';
     ctx.lineWidth = 3;
@@ -82,6 +79,231 @@ export function createConcreteTexture(baseHex = '#525860', repeat = 8, grid = tr
     ctx.stroke();
   }
 
+  return setupTex(c, repeat, repeat, true);
+}
+
+export function createBaseplateGridTexture(): THREE.CanvasTexture {
+  const size = 1024;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#2c3440';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle stone noise
+  for (let i = 0; i < 9000; i++) {
+    const a = 0.02 + Math.random() * 0.04;
+    ctx.fillStyle = Math.random() > 0.5 ? `rgba(255,255,255,${a})` : `rgba(0,0,0,${a})`;
+    ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+  }
+
+  // Alternating warm concrete border bands like a studio test slab
+  ctx.fillStyle = '#9aa0a6';
+  ctx.fillRect(0, 0, size, 40);
+  ctx.fillRect(0, size - 40, size, 40);
+  ctx.fillRect(0, 0, 40, size);
+  ctx.fillRect(size - 40, 0, 40, size);
+  ctx.fillRect(size / 2 - 18, 0, 36, size);
+  ctx.fillRect(0, size / 2 - 18, size, 36);
+
+  // Tile grid
+  const step = 64;
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.lineWidth = 2;
+  for (let p = 0; p <= size; p += step) {
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, size);
+    ctx.moveTo(0, p);
+    ctx.lineTo(size, p);
+    ctx.stroke();
+  }
+
+  // Concentric painted distance target rings
+  ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+  ctx.lineWidth = 6;
+  for (const r of [110, 210, 320, 430]) {
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(232,93,4,0.85)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, 42, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+export function createGrassTexture(repeat = 16): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#4c8036';
+  ctx.fillRect(0, 0, size, size);
+
+  // Sunlit dappled patches
+  for (let i = 0; i < 45; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const r = 36 + Math.random() * 80;
+    const g = ctx.createRadialGradient(x, y, 4, x, y, r);
+    const bright = Math.random() > 0.45;
+    g.addColorStop(0, bright ? 'rgba(130,192,68,0.22)' : 'rgba(32,68,26,0.24)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Dense painted grass strokes
+  for (let i = 0; i < 8500; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const pick = Math.random();
+    ctx.fillStyle =
+      pick > 0.72
+        ? 'rgba(148, 206, 78, 0.5)'
+        : pick > 0.35
+          ? 'rgba(72, 130, 44, 0.5)'
+          : 'rgba(42, 82, 28, 0.48)';
+    ctx.fillRect(x, y, 2, 5 + Math.random() * 5);
+  }
+
+  // Tiny wildflower specks
+  const flowers = ['#f8fafc', '#facc15', '#f87171', '#a78bfa'];
+  for (let i = 0; i < 40; i++) {
+    ctx.fillStyle = flowers[i % flowers.length];
+    ctx.fillRect(Math.random() * size, Math.random() * size, 3.5, 3.5);
+  }
+
+  return setupTex(c, repeat, repeat, true);
+}
+
+export function createHazardStripeTexture(repeatX = 6, repeatY = 1): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#ea6014';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#181c22';
+  for (let x = -size; x < size * 2; x += 64) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 32, 0);
+    ctx.lineTo(x + 32 - size, size);
+    ctx.lineTo(x - size, size);
+    ctx.closePath();
+    ctx.fill();
+  }
+  return setupTex(c, repeatX, repeatY, true);
+}
+
+export function createCalibrationWallTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#cfd4da';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.strokeStyle = 'rgba(24,28,34,0.22)';
+  ctx.lineWidth = 2;
+  for (let p = 0; p <= size; p += 32) {
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, size);
+    ctx.moveTo(0, p);
+    ctx.lineTo(size, p);
+    ctx.stroke();
+  }
+
+  // Outer hazard border
+  ctx.strokeStyle = '#181c22';
+  ctx.lineWidth = 26;
+  ctx.strokeRect(13, 13, size - 26, size - 26);
+  ctx.strokeStyle = '#ea6014';
+  ctx.lineWidth = 10;
+  ctx.setLineDash([28, 28]);
+  ctx.strokeRect(13, 13, size - 26, size - 26);
+  ctx.setLineDash([]);
+
+  // Center calibration crosshair square
+  ctx.strokeStyle = '#1f242c';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(148, 148, 216, 216);
+  ctx.fillStyle = '#1f242c';
+  ctx.fillRect(224, 224, 64, 64);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createSandTexture(repeat = 14): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#d3b282';
+  ctx.fillRect(0, 0, size, size);
+
+  // Wind-swept dune ripples
+  for (let y = 0; y < size; y += 16) {
+    const g = ctx.createLinearGradient(0, y, 0, y + 16);
+    g.addColorStop(0, 'rgba(255,244,218,0.16)');
+    g.addColorStop(0.5, 'rgba(130,90,46,0.14)');
+    g.addColorStop(1, 'rgba(255,244,218,0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y, size, 16);
+  }
+
+  for (let i = 0; i < 6500; i++) {
+    const bright = Math.random() > 0.5;
+    ctx.fillStyle = bright ? 'rgba(255,248,225,0.12)' : 'rgba(120,82,42,0.14)';
+    ctx.fillRect(Math.random() * size, Math.random() * size, 2.5, 2.5);
+  }
+
+  return setupTex(c, repeat, repeat, true);
+}
+
+export function createAdobeTexture(baseHex = '#caa578', repeat = 2): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 30; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const r = 18 + Math.random() * 44;
+    const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+    g.addColorStop(0, Math.random() > 0.5 ? 'rgba(255,245,220,0.09)' : 'rgba(90,62,32,0.12)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const grime = ctx.createLinearGradient(0, size * 0.72, 0, size);
+  grime.addColorStop(0, 'rgba(0,0,0,0)');
+  grime.addColorStop(1, 'rgba(72,48,24,0.32)');
+  ctx.fillStyle = grime;
+  ctx.fillRect(0, size * 0.72, size, size * 0.28);
   return setupTex(c, repeat, repeat, true);
 }
 
@@ -125,7 +347,6 @@ export function createCheckerTileTexture(colorA = '#dedad0', colorB = '#1d222b',
   ctx.fillRect(half, 0, half, half);
   ctx.fillRect(0, half, half, half);
 
-  // Subtle marble vein streaks
   for (let i = 0; i < 24; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
@@ -137,7 +358,6 @@ export function createCheckerTileTexture(colorA = '#dedad0', colorB = '#1d222b',
     ctx.stroke();
   }
 
-  // Deep tile bevel & grout lines
   ctx.strokeStyle = 'rgba(0,0,0,0.34)';
   ctx.lineWidth = 5;
   ctx.strokeRect(0, 0, size, size);
@@ -148,7 +368,6 @@ export function createCheckerTileTexture(colorA = '#dedad0', colorB = '#1d222b',
   ctx.lineTo(size, half);
   ctx.stroke();
 
-  // Gloss scuffing
   for (let i = 0; i < 800; i++) {
     ctx.fillStyle = `rgba(255,255,255,${Math.random() * 0.035})`;
     ctx.fillRect(Math.random() * size, Math.random() * size, 6, 3);
@@ -178,7 +397,6 @@ export function createCorrugatedMetalTexture(baseHex = '#8f3028', repeatX = 3, r
     ctx.fillRect(x, 0, ribW, size);
   }
 
-  // Subtle grime at bottom
   const grime = ctx.createLinearGradient(0, size * 0.65, 0, size);
   grime.addColorStop(0, 'rgba(0,0,0,0)');
   grime.addColorStop(1, 'rgba(0,0,0,0.28)');
@@ -294,7 +512,6 @@ export function createGodRayTexture(colorRgb = '255, 210, 130'): THREE.CanvasTex
   ctx.fillStyle = gradY;
   ctx.fillRect(0, 0, w, h);
 
-  // Soft horizontal feathering
   const mask = ctx.createLinearGradient(0, 0, w, 0);
   mask.addColorStop(0, 'rgba(0,0,0,1)');
   mask.addColorStop(0.25, 'rgba(0,0,0,0)');
@@ -335,12 +552,11 @@ export function createSkyDomeTexture(topHex: string, midHex: string, horizonHex:
     ctx.fillRect(0, 0, w, h);
   }
 
-  // Stylized low-poly cloud streaks
-  ctx.fillStyle = 'rgba(255,245,230,0.14)';
-  for (let i = 0; i < 12; i++) {
+  ctx.fillStyle = 'rgba(255,245,230,0.16)';
+  for (let i = 0; i < 14; i++) {
     const cx = Math.random() * w;
-    const cy = h * (0.2 + Math.random() * 0.25);
-    ctx.fillRect(cx, cy, 38 + Math.random() * 75, 4 + Math.random() * 5);
+    const cy = h * (0.18 + Math.random() * 0.25);
+    ctx.fillRect(cx, cy, 42 + Math.random() * 82, 4 + Math.random() * 6);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -382,17 +598,17 @@ export function createBloodSplatTexture(variant = 0): THREE.CanvasTexture {
   };
 
   const mainGrad = ctx.createRadialGradient(cx, cy, 6, cx, cy, 88);
-  mainGrad.addColorStop(0, 'rgba(92, 6, 8, 0.96)');
-  mainGrad.addColorStop(0.55, 'rgba(130, 12, 14, 0.92)');
-  mainGrad.addColorStop(0.88, 'rgba(72, 4, 6, 0.65)');
+  mainGrad.addColorStop(0, 'rgba(84, 4, 6, 0.98)');
+  mainGrad.addColorStop(0.55, 'rgba(134, 10, 12, 0.95)');
+  mainGrad.addColorStop(0.88, 'rgba(68, 3, 5, 0.72)');
   mainGrad.addColorStop(1, 'rgba(40, 2, 2, 0)');
 
   ctx.fillStyle = mainGrad;
   ctx.beginPath();
-  const lobes = 12;
+  const lobes = 14;
   for (let i = 0; i <= lobes * 2; i++) {
     const ang = (i / (lobes * 2)) * Math.PI * 2;
-    const rad = i % 2 === 0 ? 44 + rand(i) * 42 : 28 + rand(i + 40) * 24;
+    const rad = i % 2 === 0 ? 46 + rand(i) * 48 : 26 + rand(i + 40) * 24;
     const px = cx + Math.cos(ang) * rad;
     const py = cy + Math.sin(ang) * rad;
     if (i === 0) ctx.moveTo(px, py);
@@ -401,24 +617,24 @@ export function createBloodSplatTexture(variant = 0): THREE.CanvasTexture {
   ctx.closePath();
   ctx.fill();
 
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < 34; i++) {
     const ang = rand(i + 100) * Math.PI * 2;
-    const dist = 42 + rand(i + 150) * 74;
-    const rx = 3 + rand(i + 200) * 11;
-    const ry = 2 + rand(i + 250) * 6;
+    const dist = 42 + rand(i + 150) * 78;
+    const rx = 2.5 + rand(i + 200) * 12;
+    const ry = 2 + rand(i + 250) * 5;
     ctx.save();
     ctx.translate(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist);
     ctx.rotate(ang);
-    ctx.fillStyle = rand(i + 300) > 0.3 ? 'rgba(115, 8, 10, 0.88)' : 'rgba(155, 16, 18, 0.8)';
+    ctx.fillStyle = rand(i + 300) > 0.3 ? 'rgba(110, 6, 8, 0.92)' : 'rgba(165, 14, 16, 0.85)';
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
-  ctx.fillStyle = 'rgba(195, 24, 24, 0.32)';
+  ctx.fillStyle = 'rgba(210, 28, 28, 0.38)';
   ctx.beginPath();
-  ctx.ellipse(cx - 10, cy - 8, 18, 12, -0.4, 0, Math.PI * 2);
+  ctx.ellipse(cx - 10, cy - 8, 20, 12, -0.4, 0, Math.PI * 2);
   ctx.fill();
 
   const tex = new THREE.CanvasTexture(c);
@@ -436,17 +652,17 @@ export function createBloodPoolTexture(): THREE.CanvasTexture {
   const cy = size / 2;
 
   ctx.clearRect(0, 0, size, size);
-  const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, 118);
-  grad.addColorStop(0, 'rgba(68, 3, 5, 0.98)');
-  grad.addColorStop(0.58, 'rgba(108, 6, 8, 0.95)');
-  grad.addColorStop(0.84, 'rgba(58, 2, 4, 0.85)');
+  const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, 120);
+  grad.addColorStop(0, 'rgba(60, 2, 4, 0.99)');
+  grad.addColorStop(0.58, 'rgba(112, 5, 8, 0.96)');
+  grad.addColorStop(0.84, 'rgba(54, 2, 4, 0.88)');
   grad.addColorStop(1, 'rgba(30, 0, 0, 0)');
 
   ctx.fillStyle = grad;
   ctx.beginPath();
-  for (let i = 0; i <= 24; i++) {
-    const a = (i / 24) * Math.PI * 2;
-    const r = 82 + Math.sin(a * 5) * 14 + Math.cos(a * 3) * 10;
+  for (let i = 0; i <= 28; i++) {
+    const a = (i / 28) * Math.PI * 2;
+    const r = 82 + Math.sin(a * 5) * 16 + Math.cos(a * 3) * 11;
     const x = cx + Math.cos(a) * r;
     const y = cy + Math.sin(a) * r;
     if (i === 0) ctx.moveTo(x, y);
@@ -455,7 +671,7 @@ export function createBloodPoolTexture(): THREE.CanvasTexture {
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(180, 30, 30, 0.22)';
+  ctx.strokeStyle = 'rgba(200, 36, 36, 0.28)';
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.arc(cx - 8, cy - 6, 52, 0.4, 2.2);

@@ -1,6 +1,6 @@
 import { ArrowLeft, RotateCcw } from 'lucide-react';
 import { DEFAULT_SETTINGS } from '../game/storage';
-import type { GameSettings, GoreLevel } from '../game/types';
+import type { DummyBehaviorMode, GameSettings, GoreLevel } from '../game/types';
 
 interface Props {
   settings: GameSettings;
@@ -221,7 +221,38 @@ export function SettingsMenu({ settings, onChange, onBack }: Props) {
               </div>
             </div>
 
+            <div className="space-y-2 pt-2 border-t border-white/8">
+              <div className="text-sm font-medium text-[#d1d5db]">Dummy AI Behavior</div>
+              <div className="grid grid-cols-5 gap-1 p-1 bg-[#181c24] rounded border border-white/8">
+                {(
+                  [
+                    { id: 'mixed', label: 'Mixed' },
+                    { id: 'calm', label: 'Calm' },
+                    { id: 'panic', label: 'Run' },
+                    { id: 'hostile', label: 'Fight' },
+                    { id: 'static', label: 'Static' },
+                  ] as { id: DummyBehaviorMode; label: string }[]
+                ).map((b) => (
+                  <button
+                    key={b.id}
+                    onClick={() => update('dummyBehavior', b.id)}
+                    className={`py-2 text-[11px] font-semibold rounded transition-colors ${
+                      settings.dummyBehavior === b.id ? 'bg-[#e85d04] text-white' : 'text-[#9ca3af] hover:text-white'
+                    }`}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div>
+              <ToggleRow
+                label="Talking Dummy Voices"
+                desc="Speak reactions aloud when dummies talk, panic, or fight"
+                checked={settings.dummyVoices}
+                onToggle={() => update('dummyVoices', !settings.dummyVoices)}
+              />
               <ToggleRow
                 label="Dismemberment & Gibs"
                 desc="Allow severed heads and limbs on heavy caliber hits"

@@ -1,12 +1,18 @@
 import * as THREE from 'three';
 import {
+  createAdobeTexture,
+  createBaseplateGridTexture,
   createBumpNoiseTexture,
+  createCalibrationWallTexture,
   createCheckerTileTexture,
   createCityWindowTexture,
   createConcreteTexture,
   createCorrugatedMetalTexture,
   createDistanceFloorTexture,
   createGodRayTexture,
+  createGrassTexture,
+  createHazardStripeTexture,
+  createSandTexture,
   createSignTexture,
   createSkyDomeTexture,
   createSubwayTileTexture,
@@ -1235,6 +1241,651 @@ export function buildMap(
       { pos: new THREE.Vector3(12, 0, -2), yaw: -1.1 },
       { pos: new THREE.Vector3(-12, 0, -13), yaw: 0.5 },
       { pos: new THREE.Vector3(0, 0, -15), yaw: 0 }
+    );
+  } else if (mapId === 'construction') {
+    // Construction Site — Amber Dusk multi-level concrete & steel structure with crane
+    skyColor = 0x3b2f3d;
+    fogColor = 0xb8764c;
+    fogNear = 36;
+    fogFar = 155;
+    playerSpawn = new THREE.Vector3(0, 0, 21.5);
+    playerYaw = 0;
+    bounds = { minX: -26, maxX: 26, minZ: -26, maxZ: 26 };
+
+    addSkyDome(group, textures, '#222b45', '#87574c', '#e89854', '#ffd08a', Math.PI * 0.42);
+
+    group.add(new THREE.HemisphereLight(0xffcf9b, 0x3c342e, 1.05));
+    addSunKey(0xff9f52, 2.75, -28, 22, -18, 46);
+    const coolFill = new THREE.DirectionalLight(0x88b2e2, 0.65);
+    coolFill.position.set(22, 16, 20);
+    group.add(coolFill);
+
+    // Poured concrete slab with bump map & muddy gravel perimeter
+    const slabTex = createConcreteTexture('#686a6e', 14, true);
+    const slabBump = createBumpNoiseTexture(14);
+    textures.push(slabTex, slabBump);
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(58, 58),
+      new THREE.MeshStandardMaterial({
+        map: slabTex,
+        bumpMap: slabBump,
+        bumpScale: 0.036,
+        roughness: 0.72,
+        metalness: 0.08,
+      })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    group.add(floor);
+    shootableMeshes.push(floor);
+
+    const earth = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 240),
+      std('#6f5b49', 0.96, 0.02)
+    );
+    earth.rotation.x = -Math.PI / 2;
+    earth.position.y = -0.05;
+    group.add(earth);
+
+    // Hazard stripe perimeter barrier walls
+    const hazardTex = createHazardStripeTexture(8, 1);
+    textures.push(hazardTex);
+    const barrierMat = new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.62, metalness: 0.08 });
+    const concreteMat = std('#787b80', 0.86, 0.06);
+    const girderMat = std('#8c4727', 0.52, 0.62);
+    const steelMat = std('#282e36', 0.42, 0.82);
+    const yellowMat = std('#e6a519', 0.44, 0.35);
+
+    for (let x = -22; x <= 22; x += 11) {
+      makeBox(group, 9.8, 1.05, 0.7, x, 0.525, -25.8, concreteMat, colliders, shootableMeshes);
+      makeBox(group, 9.8, 0.28, 0.76, x, 1.02, -25.8, barrierMat, colliders, shootableMeshes, { collide: false });
+      makeBox(group, 9.8, 1.05, 0.7, x, 0.525, 25.8, concreteMat, colliders, shootableMeshes);
+    }
+    makeBox(group, 0.7, 1.15, 52, -26.2, 0.575, 0, concreteMat, colliders, shootableMeshes);
+    makeBox(group, 0.7, 1.15, 52, 26.2, 0.575, 0, concreteMat, colliders, shootableMeshes);
+
+    // Unfinished multi-level steel & concrete core building
+    makeBox(group, 18, 0.65, 14, 0, 5.2, -10, concreteMat, colliders, shootableMeshes);
+    makeBox(group, 12, 0.65, 10, -3, 10.2, -10, concreteMat, colliders, shootableMeshes);
+    for (const cx of [-8.5, -2.8, 2.8, 8.5]) {
+      for (const cz of [-16.5, -3.5]) {
+        makeBox(group, 0.65, 10.8, 0.65, cx, 5.4, cz, girderMat, colliders, shootableMeshes);
+      }
+    }
+    // Exposed roof rebar beams
+    for (let rx = -8; rx <= 8; rx += 3.2) {
+      makeBox(group, 0.22, 0.35, 14.4, rx, 5.65, -10, steelMat, colliders, shootableMeshes, { collide: false });
+    }
+    // Concrete ramp leading toward mid deck visual
+    const ramp = makeBox(group, 3.6, 0.4, 12.2, -12.6, 2.4, -3.5, concreteMat, colliders, shootableMeshes, { collide: false });
+    ramp.rotation.x = -0.42;
+
+    // Towering yellow lattice crane silhouette off back-right
+    makeBox(group, 2.2, 34, 2.2, 18.5, 17, -18, yellowMat, colliders, shootableMeshes);
+    makeBox(group, 34, 2.1, 2.1, 6, 33.8, -18, yellowMat, colliders, shootableMeshes, { collide: false });
+    makeBox(group, 2.8, 2.6, 3.2, 18.5, 31.8, -18, steelMat, colliders, shootableMeshes, { collide: false });
+    // Crane hanging steel beam cable
+    makeBox(group, 0.14, 18, 0.14, -3, 24.5, -18, steelMat, colliders, shootableMeshes, { collide: false, shadow: false });
+    makeBox(group, 9.5, 0.45, 0.55, -3, 15.5, -18, girderMat, colliders, shootableMeshes, { collide: false });
+
+    // Volumetric amber dust shafts cutting through the steel frame
+    for (const x of [-6, 4, 13]) {
+      addGodRay(group, textures, x, 8.2, -6, 9, 22, 0.1, 0.25, -0.58, '255, 196, 122', 0.34);
+    }
+
+    // Brick pallets, timber stacks, scaffolding & traffic cones
+    const brickMat = std('#9e442c', 0.88, 0.04);
+    const woodTex = createWoodPlankTexture('#a67c4e', 2, 1);
+    textures.push(woodTex);
+    const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.78 });
+    [
+      [-12, 8],
+      [-10.2, 8.5],
+      [9.5, 6],
+      [11.2, 5.2],
+      [0, -1],
+      [-16, -8],
+    ].forEach(([bx, bz]) => {
+      makeBox(group, 1.4, 0.18, 1.2, bx, 0.09, bz, woodMat, colliders, shootableMeshes, { collide: false });
+      makeBox(group, 1.28, 1.15, 1.08, bx, 0.76, bz, brickMat, colliders, shootableMeshes);
+    });
+
+    // Steel tube scaffolding frame on left side
+    for (let sz = -6; sz <= 6; sz += 6) {
+      makeBox(group, 0.12, 6.2, 0.12, -20.5, 3.1, sz, steelMat, colliders, shootableMeshes, { collide: false });
+      makeBox(group, 0.12, 6.2, 0.12, -18.5, 3.1, sz, steelMat, colliders, shootableMeshes, { collide: false });
+    }
+    makeBox(group, 2.2, 0.16, 12.6, -19.5, 3.0, 0, woodMat, colliders, shootableMeshes, { collide: false });
+    makeBox(group, 2.2, 0.16, 12.6, -19.5, 5.8, 0, woodMat, colliders, shootableMeshes, { collide: false });
+
+    // Bright orange safety cones & floodlight tripod
+    const coneMat = std('#f97316', 0.55, 0.08);
+    [
+      [-5, 14],
+      [5, 14],
+      [-2.5, 4],
+      [6.5, -2],
+      [14, 12],
+      [-14, 14],
+    ].forEach(([cx, cz]) => {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.68, 8), coneMat);
+      cone.position.set(cx, 0.34, cz);
+      cone.castShadow = true;
+      group.add(cone);
+    });
+
+    // Site signage + distant unfinished tower silhouettes
+    const signTex = createSignTexture('HARD HAT AREA', '#facc15', '#111827', '#ea580c');
+    textures.push(signTex);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(3.8, 1.0, 0.14),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.48 })
+    );
+    sign.position.set(0, 2.4, -25.1);
+    group.add(sign);
+
+    dummySpawns.push(
+      { pos: new THREE.Vector3(-8, 0, 14), yaw: 0.25 },
+      { pos: new THREE.Vector3(7, 0, 13), yaw: -0.3 },
+      { pos: new THREE.Vector3(-4, 0, 6), yaw: 0.15 },
+      { pos: new THREE.Vector3(5, 0, 4), yaw: -0.2 },
+      { pos: new THREE.Vector3(-12, 0, 1), yaw: 0.6 },
+      { pos: new THREE.Vector3(12, 0, -1), yaw: -0.5 },
+      { pos: new THREE.Vector3(-3, 0, -8), yaw: 0 },
+      { pos: new THREE.Vector3(4, 0, -12), yaw: -0.15 },
+      { pos: new THREE.Vector3(-14, 0, -14), yaw: 0.7 },
+      { pos: new THREE.Vector3(14, 0, -14), yaw: -0.8 },
+      { pos: new THREE.Vector3(0, 0, -20), yaw: 0 },
+      { pos: new THREE.Vector3(18, 0, 9), yaw: -1.1 }
+    );
+  } else if (mapId === 'desert') {
+    // Desert Compound — High-noon sun-baked adobe courtyard, awnings, sandbags & mesa cliffs
+    skyColor = 0x9ac6eb;
+    fogColor = 0xe5cca1;
+    fogNear = 38;
+    fogFar = 165;
+    playerSpawn = new THREE.Vector3(0, 0, 22);
+    playerYaw = 0;
+    bounds = { minX: -27, maxX: 27, minZ: -27, maxZ: 27 };
+
+    addSkyDome(group, textures, '#2c72b8', '#89bce2', '#f3dfb6', '#fff5cc', Math.PI * 0.3);
+
+    group.add(new THREE.HemisphereLight(0xfff4d6, 0x9f7548, 1.15));
+    addSunKey(0xfff0c4, 2.85, 24, 34, 16, 48);
+
+    // Rippled desert sand extending far beyond playable walls
+    const sandTex = createSandTexture(22);
+    const sandBump = createBumpNoiseTexture(22);
+    textures.push(sandTex, sandBump);
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 240),
+      new THREE.MeshStandardMaterial({
+        map: sandTex,
+        bumpMap: sandBump,
+        bumpScale: 0.045,
+        roughness: 0.94,
+        metalness: 0.02,
+      })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    group.add(ground);
+    shootableMeshes.push(ground);
+
+    // Sun-baked adobe texture & materials
+    const adobeTex = createAdobeTexture('#cfa678', 3);
+    textures.push(adobeTex);
+    const adobeMat = new THREE.MeshStandardMaterial({ map: adobeTex, roughness: 0.88, metalness: 0.02 });
+    const adobeDark = new THREE.MeshStandardMaterial({ map: adobeTex, color: 0xb88b5a, roughness: 0.9 });
+    const tinTex = createCorrugatedMetalTexture('#7d6752', 4, 2);
+    textures.push(tinTex);
+    const tinMat = new THREE.MeshStandardMaterial({ map: tinTex, roughness: 0.56, metalness: 0.45 });
+    const woodTex = createWoodPlankTexture('#8c623a', 2, 1);
+    textures.push(woodTex);
+    const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.8 });
+    const sandbagMat = std('#a68b61', 0.92, 0.02);
+
+    // Courtyard outer adobe compound walls
+    makeBox(group, 58, 4.8, 1.4, 0, 2.4, -28.2, adobeMat, colliders, shootableMeshes);
+    makeBox(group, 58, 4.8, 1.4, 0, 2.4, 28.2, adobeMat, colliders, shootableMeshes);
+    makeBox(group, 1.4, 4.8, 58, -28.2, 2.4, 0, adobeMat, colliders, shootableMeshes);
+    makeBox(group, 1.4, 4.8, 58, 28.2, 2.4, 0, adobeMat, colliders, shootableMeshes);
+
+    // Adobe compound buildings with parapet trim & tin awnings
+    const addHouse = (x: number, z: number, w: number, h: number, d: number, awningSide: 'front' | 'left' | 'right') => {
+      makeBox(group, w, h, d, x, h / 2, z, adobeMat, colliders, shootableMeshes);
+      makeBox(group, w + 0.3, 0.42, d + 0.3, x, h + 0.1, z, adobeDark, colliders, shootableMeshes, { collide: false });
+      // Recessed dark window openings
+      makeBox(group, 1.4, 1.1, 0.18, x - w * 0.22, h * 0.62, z + d / 2 + 0.05, std('#241c15', 0.85), colliders, shootableMeshes, { collide: false });
+      makeBox(group, 1.4, 1.1, 0.18, x + w * 0.22, h * 0.62, z + d / 2 + 0.05, std('#241c15', 0.85), colliders, shootableMeshes, { collide: false });
+      if (awningSide === 'front') {
+        const aw = makeBox(group, w * 0.86, 0.14, 3.2, x, 3.1, z + d / 2 + 1.5, tinMat, colliders, shootableMeshes, { collide: false });
+        aw.rotation.x = 0.2;
+      } else if (awningSide === 'left') {
+        const aw = makeBox(group, 3.0, 0.14, d * 0.8, x - w / 2 - 1.4, 3.1, z, tinMat, colliders, shootableMeshes, { collide: false });
+        aw.rotation.z = 0.2;
+      } else {
+        const aw = makeBox(group, 3.0, 0.14, d * 0.8, x + w / 2 + 1.4, 3.1, z, tinMat, colliders, shootableMeshes, { collide: false });
+        aw.rotation.z = -0.2;
+      }
+    };
+    addHouse(-15, -14, 11, 5.6, 10, 'right');
+    addHouse(15.5, -12, 10.5, 6.4, 11, 'left');
+    addHouse(-15, 11, 9.5, 4.8, 9.5, 'right');
+    addHouse(15, 13, 10, 5.0, 8.5, 'front');
+
+    // Central raised stone fountain / well + sandbag bunkers
+    makeBox(group, 4.4, 0.95, 4.4, 0, 0.475, -1, adobeDark, colliders, shootableMeshes);
+    makeBox(group, 3.3, 0.12, 3.3, 0, 0.88, -1, std('#38859e', 0.12, 0.25), colliders, shootableMeshes, { collide: false });
+
+    const addSandbagWall = (x: number, z: number, horiz: boolean) => {
+      for (let i = -2; i <= 2; i++) {
+        for (let row = 0; row < 2; row++) {
+          const ox = horiz ? i * 0.82 : 0;
+          const oz = horiz ? 0 : i * 0.82;
+          const bag = new THREE.Mesh(new THREE.BoxGeometry(horiz ? 0.78 : 0.48, 0.34, horiz ? 0.48 : 0.78), sandbagMat);
+          bag.position.set(x + ox + (row % 2) * 0.12, 0.17 + row * 0.32, z + oz);
+          bag.castShadow = true;
+          group.add(bag);
+        }
+      }
+      colliders.push({
+        minX: x - (horiz ? 2.1 : 0.35),
+        maxX: x + (horiz ? 2.1 : 0.35),
+        minY: 0,
+        maxY: 0.9,
+        minZ: z - (horiz ? 0.35 : 2.1),
+        maxZ: z + (horiz ? 0.35 : 2.1),
+      });
+    };
+    addSandbagWall(-4.5, 9.5, true);
+    addSandbagWall(5.5, 6.5, true);
+    addSandbagWall(0, -11.5, true);
+    addSandbagWall(-7, -2.5, false);
+
+    // Supply crates & oil drums
+    [
+      [5.5, -2.5, 1.4],
+      [6.9, -2.9, 1.05],
+      [-5.5, -13, 1.5],
+      [7, 14, 1.3],
+    ].forEach(([cx, cz, s]) => {
+      makeBox(group, s, s, s, cx, s / 2, cz, woodMat, colliders, shootableMeshes);
+    });
+
+    // Palm oasis trees
+    [
+      [-7.5, 16.5],
+      [8.5, -20.5],
+      [-4.2, -20.8],
+      [21, 2],
+    ].forEach(([tx, tz]) => addPalmTree(group, tx, tz, colliders, shootableMeshes));
+
+    // Distant towering red-ochre desert mesa cliffs
+    const mesaMat = std('#ab6f44', 0.94, 0.02);
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2;
+      const dist = 78 + (i % 3) * 16;
+      const h = 14 + (i % 4) * 8;
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(8 + (i % 3) * 4, 14 + (i % 3) * 6, h, 7), mesaMat);
+      m.position.set(Math.cos(ang) * dist, h / 2 - 1, Math.sin(ang) * dist);
+      m.rotation.y = i * 0.6;
+      group.add(m);
+    }
+
+    dummySpawns.push(
+      { pos: new THREE.Vector3(-4, 0, 12), yaw: 0.2 },
+      { pos: new THREE.Vector3(5, 0, 11), yaw: -0.3 },
+      { pos: new THREE.Vector3(-5, 0, 2), yaw: 0.5 },
+      { pos: new THREE.Vector3(5, 0, 0), yaw: -0.4 },
+      { pos: new THREE.Vector3(0, 0, -7), yaw: 0 },
+      { pos: new THREE.Vector3(-6, 0, -9), yaw: 0.3 },
+      { pos: new THREE.Vector3(6, 0, -9), yaw: -0.35 },
+      { pos: new THREE.Vector3(0, 0, -16), yaw: 0 },
+      { pos: new THREE.Vector3(-12, 0, 1), yaw: 0.9 },
+      { pos: new THREE.Vector3(12, 0, 1), yaw: -0.9 },
+      { pos: new THREE.Vector3(0, 0, -23), yaw: 0 }
+    );
+  } else if (mapId === 'baseplate') {
+    // SANDBOX: Baseplate — Classic expansive tiled studio grid with physics test blocks & ramps
+    skyColor = 0x8bc2f2;
+    fogColor = 0xdbeaf8;
+    fogNear = 52;
+    fogFar = 170;
+    playerSpawn = new THREE.Vector3(0, 0, 18);
+    playerYaw = 0;
+    bounds = { minX: -38, maxX: 38, minZ: -38, maxZ: 38 };
+
+    addSkyDome(group, textures, '#3678c4', '#8cc2ef', '#eaf2fa', '#fff7d6', Math.PI * 0.22);
+    group.add(new THREE.HemisphereLight(0xf6faff, 0x767c85, 1.2));
+    addSunKey(0xfff4d6, 2.35, 28, 42, 22, 56);
+
+    const bpTex = createBaseplateGridTexture();
+    bpTex.repeat.set(14, 14);
+    textures.push(bpTex);
+    const bpFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 80),
+      new THREE.MeshStandardMaterial({ map: bpTex, roughness: 0.56, metalness: 0.08 })
+    );
+    bpFloor.rotation.x = -Math.PI / 2;
+    bpFloor.receiveShadow = true;
+    group.add(bpFloor);
+    shootableMeshes.push(bpFloor);
+
+    // Subtle extended horizon plate
+    const outerPlate = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), std('#6a727d', 0.85));
+    outerPlate.rotation.x = -Math.PI / 2;
+    outerPlate.position.y = -0.06;
+    group.add(outerPlate);
+
+    // Low perimeter curb with orange safety corners
+    const curbMat = std('#4f5661', 0.72, 0.14);
+    const accentMat = std('#e85d04', 0.5, 0.16);
+    makeBox(group, 80, 0.65, 0.8, 0, 0.325, -39.6, curbMat, colliders, shootableMeshes);
+    makeBox(group, 80, 0.65, 0.8, 0, 0.325, 39.6, curbMat, colliders, shootableMeshes);
+    makeBox(group, 0.8, 0.65, 80, -39.6, 0.325, 0, curbMat, colliders, shootableMeshes);
+    makeBox(group, 0.8, 0.65, 80, 39.6, 0.325, 0, curbMat, colliders, shootableMeshes);
+
+    // Geometric concrete test blocks, stepped pyramid, and ragdoll tumble ramps
+    const blockA = std('#b5bdc7', 0.62, 0.1);
+    const blockB = std('#858f9c', 0.66, 0.12);
+    makeBox(group, 6, 1.2, 6, -14, 0.6, -10, blockA, colliders, shootableMeshes);
+    makeBox(group, 4, 2.2, 4, -14, 1.7, -10, blockB, colliders, shootableMeshes);
+    makeBox(group, 2, 3.2, 2, -14, 2.9, -10, accentMat, colliders, shootableMeshes);
+
+    // Stair stack & angled chute ramp
+    for (let s = 0; s < 5; s++) {
+      makeBox(group, 4.4, 0.55 * (s + 1), 1.35, 13, 0.275 * (s + 1), -6 - s * 1.35, blockA, colliders, shootableMeshes);
+    }
+    const tumbleRamp = makeBox(group, 4.8, 0.35, 8.6, 13, 1.45, -16.8, blockB, colliders, shootableMeshes, { collide: false });
+    tumbleRamp.rotation.x = 0.34;
+
+    // Cover walls for shootout tests
+    makeBox(group, 5.5, 1.35, 0.7, -6, 0.675, 4, blockB, colliders, shootableMeshes);
+    makeBox(group, 5.5, 1.35, 0.7, 6, 0.675, 4, blockB, colliders, shootableMeshes);
+    makeBox(group, 0.7, 1.65, 5.5, 0, 0.825, -12, accentMat, colliders, shootableMeshes);
+
+    dummySpawns.push(
+      { pos: new THREE.Vector3(-8, 0, -2), yaw: 0.2 },
+      { pos: new THREE.Vector3(-3, 0, -4), yaw: 0.05 },
+      { pos: new THREE.Vector3(3, 0, -4), yaw: -0.05 },
+      { pos: new THREE.Vector3(8, 0, -2), yaw: -0.2 },
+      { pos: new THREE.Vector3(0, 0, -8), yaw: 0 },
+      { pos: new THREE.Vector3(-12, 0, 6), yaw: 0.5 },
+      { pos: new THREE.Vector3(12, 0, 6), yaw: -0.5 },
+      { pos: new THREE.Vector3(-5, 0, -16), yaw: 0.1 },
+      { pos: new THREE.Vector3(5, 0, -16), yaw: -0.1 },
+      { pos: new THREE.Vector3(0, 0, 2), yaw: 0 }
+    );
+  } else if (mapId === 'grassy') {
+    // SANDBOX: Grassy Field — Lush sunlit meadow with fences, boulders, pine forest ring & wildflowers
+    skyColor = 0x7cb8ec;
+    fogColor = 0xcde3cf;
+    fogNear = 44;
+    fogFar = 165;
+    playerSpawn = new THREE.Vector3(0, 0, 20);
+    playerYaw = 0;
+    bounds = { minX: -36, maxX: 36, minZ: -36, maxZ: 36 };
+
+    addSkyDome(group, textures, '#2e72bd', '#7ebae6', '#f2e8cc', '#ffebad', Math.PI * 0.35);
+    group.add(new THREE.HemisphereLight(0xf6f9ff, 0x3b592c, 1.15));
+    addSunKey(0xffeab8, 2.55, -26, 28, -22, 54);
+
+    const grassTex = createGrassTexture(22);
+    const grassBump = createBumpNoiseTexture(22);
+    textures.push(grassTex, grassBump);
+    const meadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 240),
+      new THREE.MeshStandardMaterial({
+        map: grassTex,
+        bumpMap: grassBump,
+        bumpScale: 0.032,
+        roughness: 0.9,
+        metalness: 0.02,
+      })
+    );
+    meadow.rotation.x = -Math.PI / 2;
+    meadow.receiveShadow = true;
+    group.add(meadow);
+    shootableMeshes.push(meadow);
+
+    // Subtle dirt path curving through center
+    const pathMat = std('#9c825f', 0.94, 0.02);
+    const path = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 72), pathMat);
+    path.rotation.x = -Math.PI / 2;
+    path.position.set(0, 0.015, 0);
+    path.receiveShadow = true;
+    group.add(path);
+
+    // Sunbeams slanting across the meadow
+    addGodRay(group, textures, -8, 12, -14, 14, 34, 0.1, 0.35, -0.62, '255, 232, 165', 0.28);
+    addGodRay(group, textures, 6, 12, -26, 12, 30, 0.1, 0.35, -0.62, '255, 232, 165', 0.22);
+
+    // Wooden split-rail fences bounding sides
+    const fenceTex = createWoodPlankTexture('#7c5a3b', 2, 1);
+    textures.push(fenceTex);
+    const fenceMat = new THREE.MeshStandardMaterial({ map: fenceTex, roughness: 0.86 });
+    for (let z = -34; z <= 34; z += 4.2) {
+      for (const side of [-35.5, 35.5]) {
+        makeBox(group, 0.22, 1.35, 0.22, side, 0.675, z, fenceMat, colliders, shootableMeshes, { collide: false });
+      }
+    }
+    for (const side of [-35.5, 35.5]) {
+      makeBox(group, 0.14, 0.12, 70, side, 1.05, 0, fenceMat, colliders, shootableMeshes, { collide: false });
+      makeBox(group, 0.14, 0.12, 70, side, 0.55, 0, fenceMat, colliders, shootableMeshes, { collide: false });
+    }
+
+    // Scattered natural boulders
+    const rockMat = std('#72767a', 0.88, 0.04);
+    [
+      [-12, -8, 1.8],
+      [-10.2, -7.2, 1.1],
+      [14, -12, 2.2],
+      [16, 5, 1.4],
+      [-17, 10, 1.9],
+      [8, -24, 2.5],
+    ].forEach(([rx, rz, rs]) => {
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rs, 0), rockMat);
+      rock.position.set(rx, rs * 0.55, rz);
+      rock.rotation.set(rx, rz, 0.2);
+      rock.scale.set(1.2, 0.82, 1.0);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      group.add(rock);
+      shootableMeshes.push(rock);
+      colliders.push({
+        minX: rx - rs * 0.9,
+        maxX: rx + rs * 0.9,
+        minY: 0,
+        maxY: rs * 1.1,
+        minZ: rz - rs * 0.85,
+        maxZ: rz + rs * 0.85,
+      });
+    });
+
+    // InstancedMesh pine forest ring around meadow edge (high FPS, lush depth!)
+    const treeCount = 68;
+    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.34, 2.8, 6);
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, std('#5e412a', 0.92), treeCount);
+    const crownGeo = new THREE.ConeGeometry(2.1, 5.4, 7);
+    const crownInst = new THREE.InstancedMesh(crownGeo, std('#27592c', 0.82), treeCount);
+    const crownTopGeo = new THREE.ConeGeometry(1.5, 4.0, 7);
+    const crownTopInst = new THREE.InstancedMesh(crownTopGeo, std('#336e38', 0.78), treeCount);
+    const to = new THREE.Object3D();
+    for (let i = 0; i < treeCount; i++) {
+      const ang = (i / treeCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.08;
+      const dist = 41 + Math.random() * 24;
+      const s = 0.85 + Math.random() * 0.65;
+      const tx = Math.cos(ang) * dist;
+      const tz = Math.sin(ang) * dist;
+      to.position.set(tx, 1.4 * s, tz);
+      to.scale.set(s, s, s);
+      to.rotation.set(0, Math.random() * 6, 0);
+      to.updateMatrix();
+      trunkInst.setMatrixAt(i, to.matrix);
+
+      to.position.set(tx, 4.1 * s, tz);
+      to.updateMatrix();
+      crownInst.setMatrixAt(i, to.matrix);
+
+      to.position.set(tx, 6.2 * s, tz);
+      to.updateMatrix();
+      crownTopInst.setMatrixAt(i, to.matrix);
+    }
+    group.add(trunkInst, crownInst, crownTopInst);
+
+    // Wildflower dots via InstancedMesh
+    const flowerCount = 140;
+    const fGeo = new THREE.BoxGeometry(0.18, 0.14, 0.18);
+    const fMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const flowers = new THREE.InstancedMesh(fGeo, fMat, flowerCount);
+    const fc = new THREE.Color();
+    const flowerPalette = [0xfef08a, 0xffffff, 0xfca5a5, 0x93c5fd, 0xfdba74];
+    for (let i = 0; i < flowerCount; i++) {
+      const fx = (Math.random() - 0.5) * 66;
+      const fz = (Math.random() - 0.5) * 66;
+      if (Math.abs(fx) < 2.8) continue;
+      to.position.set(fx, 0.08, fz);
+      to.scale.setScalar(0.8 + Math.random() * 0.6);
+      to.rotation.set(0, Math.random() * 3, 0);
+      to.updateMatrix();
+      flowers.setMatrixAt(i, to.matrix);
+      flowers.setColorAt(i, fc.setHex(flowerPalette[i % flowerPalette.length]));
+    }
+    if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
+    group.add(flowers);
+
+    dummySpawns.push(
+      { pos: new THREE.Vector3(-8, 0, 8), yaw: 0.4 },
+      { pos: new THREE.Vector3(7, 0, 9), yaw: -0.3 },
+      { pos: new THREE.Vector3(-5, 0, 0), yaw: 0.2 },
+      { pos: new THREE.Vector3(6, 0, -2), yaw: -0.2 },
+      { pos: new THREE.Vector3(0, 0, -9), yaw: 0 },
+      { pos: new THREE.Vector3(-12, 0, -14), yaw: 0.6 },
+      { pos: new THREE.Vector3(11, 0, -14), yaw: -0.5 },
+      { pos: new THREE.Vector3(-3, 0, -18), yaw: 0.1 },
+      { pos: new THREE.Vector3(4, 0, -19), yaw: -0.1 },
+      { pos: new THREE.Vector3(-18, 0, 2), yaw: 1.0 },
+      { pos: new THREE.Vector3(18, 0, -4), yaw: -1.0 },
+      { pos: new THREE.Vector3(0, 0, 6), yaw: 0 }
+    );
+  } else if (mapId === 'testzone') {
+    // SANDBOX: Test Zone — Proving ground with hazard lanes, giant calibration walls & ballistic glass
+    skyColor = 0x76b0e4;
+    fogColor = 0xd2e1ee;
+    fogNear = 42;
+    fogFar = 148;
+    playerSpawn = new THREE.Vector3(0, 0, 20);
+    playerYaw = 0;
+    bounds = { minX: -28, maxX: 28, minZ: -28, maxZ: 28 };
+
+    addSkyDome(group, textures, '#2c69ad', '#7eb0db', '#e2ebf4', '#fff5cc', Math.PI * 0.4);
+    group.add(new THREE.HemisphereLight(0xf4f8ff, 0x626770, 1.2));
+    addSunKey(0xfff1cc, 2.5, 22, 34, 18, 48);
+
+    const floorTex = createConcreteTexture('#7c818a', 14, true);
+    const floorBump = createBumpNoiseTexture(14);
+    textures.push(floorTex, floorBump);
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(60, 60),
+      new THREE.MeshStandardMaterial({
+        map: floorTex,
+        bumpMap: floorBump,
+        bumpScale: 0.024,
+        roughness: 0.5,
+        metalness: 0.12,
+      })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    group.add(floor);
+    shootableMeshes.push(floor);
+
+    // Hazard stripe lanes on floor
+    const hazardTex = createHazardStripeTexture(10, 1);
+    textures.push(hazardTex);
+    const hazMat = new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.55 });
+    makeBox(group, 52, 0.03, 1.0, 0, 0.015, 6, hazMat, colliders, shootableMeshes, { collide: false, shadow: false });
+    makeBox(group, 52, 0.03, 1.0, 0, 0.015, -14, hazMat, colliders, shootableMeshes, { collide: false, shadow: false });
+
+    // Giant black-and-white numbered Calibration Walls
+    const calTex = createCalibrationWallTexture();
+    textures.push(calTex);
+    const calMat = new THREE.MeshStandardMaterial({ map: calTex, roughness: 0.65, metalness: 0.06 });
+    makeBox(group, 30, 8.5, 1.2, 0, 4.25, -26.5, calMat, colliders, shootableMeshes);
+    makeBox(group, 14, 6.2, 1.2, -18, 3.1, -18, calMat, colliders, shootableMeshes);
+    makeBox(group, 14, 6.2, 1.2, 18, 3.1, -18, calMat, colliders, shootableMeshes);
+
+    // Low concrete side perimeter walls
+    const wallMat = std('#636872', 0.72, 0.12);
+    makeBox(group, 60, 3.2, 1, 0, 1.6, 29, wallMat, colliders, shootableMeshes);
+    makeBox(group, 1, 3.2, 60, -29, 1.6, 0, wallMat, colliders, shootableMeshes);
+    makeBox(group, 1, 3.2, 60, 29, 1.6, 0, wallMat, colliders, shootableMeshes);
+
+    // Translucent armored ballistic glass observation dividers
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0xaad8f5,
+      roughness: 0.08,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.34,
+    });
+    const steelMat = std('#262b33', 0.36, 0.85);
+    [-9, 9].forEach((gx) => {
+      makeBox(group, 5.2, 2.5, 0.16, gx, 1.25, 2, glassMat, colliders, shootableMeshes, { shadow: false });
+      makeBox(group, 5.4, 0.2, 0.32, gx, 2.56, 2, steelMat, colliders, shootableMeshes, { collide: false });
+      makeBox(group, 5.4, 0.22, 0.38, gx, 0.11, 2, steelMat, colliders, shootableMeshes, { collide: false });
+    });
+
+    // Concrete drop platform & ramp for ragdoll physics launches
+    makeBox(group, 7.5, 3.4, 5.5, -18, 1.7, 4, wallMat, colliders, shootableMeshes);
+    const chute = makeBox(group, 3.8, 0.35, 7.6, -12.6, 1.7, 4, hazMat, colliders, shootableMeshes, { collide: false });
+    chute.rotation.z = -0.45;
+
+    // Swinging reactive steel plates
+    const plateMat = std('#d0d6de', 0.22, 0.92);
+    [
+      { x: -6, z: -18, amp: 2.2, speed: 1.5, pts: 25 },
+      { x: 0, z: -20, amp: 0, speed: 0, pts: 50 },
+      { x: 6, z: -18, amp: 2.4, speed: 1.8, pts: 25 },
+    ].forEach((sc, idx) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(sc.x, 0, sc.z);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.45, 0.16), steelMat);
+      post.position.y = 0.725;
+      pivot.add(post);
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.08, 12), plateMat.clone());
+      plate.rotation.x = Math.PI / 2;
+      plate.position.y = 1.62;
+      plate.castShadow = true;
+      pivot.add(plate);
+      group.add(pivot);
+      const tgt: SteelTarget = {
+        mesh: plate,
+        pivot,
+        hitTimer: 0,
+        baseX: sc.x,
+        moveAmp: sc.amp,
+        moveSpeed: sc.speed,
+        phase: idx * 1.5,
+        points: sc.pts,
+      };
+      plate.userData = { steelTarget: tgt };
+      steelTargets.push(tgt);
+      shootableMeshes.push(plate);
+    });
+
+    dummySpawns.push(
+      { pos: new THREE.Vector3(-4, 0, 10), yaw: 0.15 },
+      { pos: new THREE.Vector3(4, 0, 10), yaw: -0.15 },
+      { pos: new THREE.Vector3(0, 0, 2), yaw: 0 },
+      { pos: new THREE.Vector3(-12, 0, -4), yaw: 0.4 },
+      { pos: new THREE.Vector3(12, 0, -4), yaw: -0.4 },
+      { pos: new THREE.Vector3(-4, 0, -9), yaw: 0.1 },
+      { pos: new THREE.Vector3(4, 0, -9), yaw: -0.1 },
+      { pos: new THREE.Vector3(0, 0, -15), yaw: 0 },
+      { pos: new THREE.Vector3(17, 0, 8), yaw: -0.7 },
+      { pos: new THREE.Vector3(-18, 3.4, 4), yaw: 1.4 }
     );
   } else {
     // Subway Station

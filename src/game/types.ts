@@ -1,5 +1,6 @@
 export type ScreenId =
   | 'menu'
+  | 'mode'
   | 'character'
   | 'loadout'
   | 'gunsmith'
@@ -7,6 +8,10 @@ export type ScreenId =
   | 'settings'
   | 'playing'
   | 'export';
+
+export type GameMode = 'standard' | 'sandbox';
+
+export type DummyBehaviorMode = 'mixed' | 'calm' | 'panic' | 'hostile' | 'static';
 
 export type WeaponId =
   | 'ak47'
@@ -75,7 +80,12 @@ export type MapId =
   | 'grocery'
   | 'warehouse'
   | 'rooftop'
-  | 'subway';
+  | 'subway'
+  | 'construction'
+  | 'desert'
+  | 'baseplate'
+  | 'grassy'
+  | 'testzone';
 
 export interface MapDefinition {
   id: MapId;
@@ -84,9 +94,11 @@ export interface MapDefinition {
   description: string;
   previewImage: string;
   dummyCount: number;
-  surfaceType: 'concrete' | 'tile' | 'linoleum' | 'metal';
+  surfaceType: 'concrete' | 'tile' | 'linoleum' | 'metal' | 'grass' | 'sand';
   lightingLabel: string;
   sizeLabel: string;
+  acousticProfile: 'indoor_large' | 'indoor_tight' | 'outdoor_open' | 'outdoor_desert';
+  sandboxOnly?: boolean;
 }
 
 export type HelmetStyle = 'none' | 'mich' | 'fast_nvg' | 'boonie' | 'altyn';
@@ -130,6 +142,18 @@ export interface GameSettings {
   slowMoStrength: number; // 0.15..0.5
   invertY: boolean;
   shadowQuality: 'low' | 'medium' | 'high';
+  dummyBehavior: DummyBehaviorMode;
+  dummyVoices: boolean;
+}
+
+export interface SpeechBubbleData {
+  id: number;
+  text: string;
+  x: number; // 0..100 percent
+  y: number; // 0..100 percent
+  mood: 'calm' | 'panic' | 'hostile' | 'pain';
+  opacity: number;
+  scale: number;
 }
 
 export interface HudTelemetry {
@@ -158,6 +182,12 @@ export interface HudTelemetry {
   suppressed: boolean;
   lastHitZone: string;
   fireHint: string;
+  gameMode: GameMode;
+  dummyBehavior: DummyBehaviorMode;
+  playerHp: number;
+  playerMaxHp: number;
+  playerHurtFlash: number;
+  speechBubbles: SpeechBubbleData[];
 }
 
 export interface WeaponRuntimeStats {

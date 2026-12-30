@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createBloodPoolTexture, createBloodSplatTexture } from './textures';
-import type { GoreLevel } from './types';
+import type { DummyBehaviorMode, GoreLevel } from './types';
 
 export interface AABBCollider {
   minX: number;
@@ -12,6 +12,8 @@ export interface AABBCollider {
 }
 
 export type BodyZone = 'head' | 'chest' | 'stomach' | 'armL' | 'armR' | 'legL' | 'legR';
+export type DummyPersonality = 'calm' | 'coward' | 'fighter';
+export type DummyAIState = 'idle' | 'walk' | 'flee' | 'fight' | 'alert';
 
 interface VerletNode {
   pos: THREE.Vector3;
@@ -37,10 +39,16 @@ interface SegmentVisual {
   maxHp: number;
   detached: boolean;
   stumpMesh?: THREE.Mesh;
+  isNeck?: boolean;
+}
+
+interface JointCap {
+  nodeIdx: number;
+  mesh: THREE.Mesh;
 }
 
 interface GibChunk {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   vel: THREE.Vector3;
   angVel: THREE.Vector3;
   life: number;
@@ -64,19 +72,21 @@ interface BloodPool {
   dummy: RagdollDummy;
 }
 
-const NODE_PELVIS = 0;
-const NODE_SPINE = 1;
-const NODE_HEAD = 2;
-const NODE_SHOULDER_L = 3;
-const NODE_SHOULDER_R = 4;
-const NODE_ELBOW_L = 5;
-const NODE_ELBOW_R = 6;
-const NODE_HAND_L = 7;
-const NODE_HAND_R = 8;
-const NODE_KNEE_L = 9;
-const NODE_KNEE_R = 10;
-const NODE_FOOT_L = 11;
-const NODE_FOOT_R = 12;
+// Connected anatomical 14-node rig (with dedicated neck node!)
+export const NODE_PELVIS = 0;
+export const NODE_SPINE = 1;
+export const NODE_NECK = 2;
+export const NODE_HEAD = 3;
+export const NODE_SHOULDER_L = 4;
+export const NODE_SHOULDER_R = 5;
+export const NODE_ELBOW_L = 6;
+export const NODE_ELBOW_R = 7;
+export const NODE_HAND_L = 8;
+export const NODE_HAND_R = 9;
+export const NODE_KNEE_L = 10;
+export const NODE_KNEE_R = 11;
+export const NODE_FOOT_L = 12;
+export const NODE_FOOT_R = 13;
 
 const _tmpA = new THREE.Vector3();
 const _tmpB = new THREE.Vector3();
@@ -86,12 +96,75 @@ const _quat = new THREE.Quaternion();
 const _mat4 = new THREE.Matrix4();
 
 const DUMMY_OUTFITS = [
-  { shirt: '#7d838b', pants: '#343a44', head: '#d8b498' },
-  { shirt: '#b4482a', pants: '#2c3138', head: '#d4a373' },
-  { shirt: '#3a5a40', pants: '#2b2d34', head: '#c69978' },
-  { shirt: '#2b4f78', pants: '#252930', head: '#e0bc9d' },
-  { shirt: '#a9916d', pants: '#393d44', head: '#b88662' },
+  { shirt: '#6c757d', pants: '#2f3540', head: '#d8b498', hair: '#2b1e16' },
+  { shirt: '#a8442a', pants: '#262b33', head: '#d4a373', hair: '#3d2a1d' },
+  { shirt: '#3a5a40', pants: '#23262d', head: '#c69978', hair: '#18181b' },
+  { shirt: '#2b4f78', pants: '#1f232a', head: '#e0bc9d', hair: '#6a4b2a' },
+  { shirt: '#a9916d', pants: '#343840', head: '#b88662', hair: '#141416' },
+  { shirt: '#5b3a66', pants: '#272933', head: '#e5c5a8', hair: '#4a3121' },
 ];
+
+const LINES_CALM = [
+  'Nice day out.',
+  'Anyone see my keys?',
+  'Pretty quiet here.',
+  'Hey, nice gear.',
+  'Just passing through.',
+  'Feels like rain later.',
+];
+const LINES_PANIC = [
+  'Run! He has a gun!',
+  'Oh god, no!',
+  'Please dont shoot!',
+  'Somebody help!',
+  'Get out of here!',
+  'What are you doing?!',
+  'Stay back from me!',
+];
+const LINES_HOSTILE_WARN = [
+  'Put that gun down!',
+  'Hey! Back off!',
+  'Point that somewhere else!',
+  'Last warning, buddy!',
+  'You want trouble?!',
+];
+const LINES_HOSTILE_ATTACK = [
+  'Take him down!',
+  'You asked for this!',
+  'Get him!',
+  'Opening fire!',
+  'Youre dead!',
+];
+const LINES_SAW_BODY = [
+  'Oh no! Hes down!',
+  'Call for help!',
+  'What did you do?!',
+  'He killed him!',
+  'Im getting outta here!',
+];
+const LINES_PAIN = [
+  'AAAH! Im hit!',
+  'My chest! Ugh!',
+  'NO! It burns!',
+  'Argh! Stop!',
+  'Gah! Medic!',
+];
+
+function pick<T>(arr: T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+export interface AIContext {
+  playerPos: THREE.Vector3;
+  playerYaw: number;
+  playerAimingAtDummyId: number | null;
+  colliders: AABBCollider[];
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  allDummies: RagdollDummy[];
+  behaviorMode: DummyBehaviorMode;
+  onDummySpeak: (dummy: RagdollDummy, text: string, mood: 'calm' | 'panic' | 'hostile' | 'pain') => void;
+  onDummyAttackPlayer: (dummy: RagdollDummy, damage: number, isRanged: boolean, muzzlePos: THREE.Vector3) => void;
+}
 
 export class RagdollDummy {
   public readonly id: number;
@@ -99,61 +172,124 @@ export class RagdollDummy {
   public readonly nodes: VerletNode[] = [];
   public readonly constraints: DistanceConstraint[] = [];
   public readonly segments: SegmentVisual[] = [];
+  public readonly joints: JointCap[] = [];
   public readonly hitMeshes: THREE.Mesh[] = [];
   public isAlive = true;
   public isRagdoll = false;
   public health = 100;
   public maxHealth = 100;
   public bleedTimer = 0;
+  public spurtTimer = 0;
+  public spurtNodeIdx = NODE_SPINE;
+  public twitchTimer = 0;
   public lastHitZone: BodyZone = 'chest';
   public hitFlash = 0;
+  public headAttached = true;
+
+  // Personality & AI state
+  public personality: DummyPersonality;
+  public aiState: DummyAIState = 'idle';
+  public hasSidearm = false;
+  public speechText = '';
+  public speechMood: 'calm' | 'panic' | 'hostile' | 'pain' = 'calm';
+  public speechTimer = 0;
+  public speechCooldown = 1.5 + Math.random() * 4;
+  public voicePitchOffset: number;
+  public worldPos = new THREE.Vector3();
+  public facingYaw: number;
+
+  private walkPhase = Math.random() * Math.PI * 2;
+  private wanderTarget = new THREE.Vector3();
+  private stateTimer = 1 + Math.random() * 3;
+  private attackCooldown = 0.8 + Math.random() * 0.6;
+  private threatMemory = 0;
+  private sawCorpseIds = new Set<number>();
+
   private spawnPos: THREE.Vector3;
-  private yaw: number;
+  private baseShirtColor: THREE.Color;
+  private baseSkinColor: THREE.Color;
   private limbMatShirt: THREE.MeshStandardMaterial;
   private limbMatPants: THREE.MeshStandardMaterial;
   private headMat: THREE.MeshStandardMaterial;
+  private hairMat: THREE.MeshStandardMaterial;
+  private beltMat: THREE.MeshStandardMaterial;
+  private bootMat: THREE.MeshStandardMaterial;
   private boneMat: THREE.MeshStandardMaterial;
   private fleshMat: THREE.MeshStandardMaterial;
   private woundMeshes: THREE.Mesh[] = [];
-  private maxWounds = 14;
-  private detachedHeadMesh: THREE.Mesh | null = null;
-  private headAttached = true;
+  private maxWounds = 18;
+  private headMeshRef: THREE.Mesh | null = null;
+  private sidearmGroup: THREE.Group | null = null;
+  private outfitIdx: number;
 
-  constructor(id: number, pos: THREE.Vector3, yaw = 0, outfitIdx = 0) {
+  constructor(
+    id: number,
+    pos: THREE.Vector3,
+    yaw = 0,
+    outfitIdx = 0,
+    personality?: DummyPersonality
+  ) {
     this.id = id;
     this.spawnPos = pos.clone();
-    this.yaw = yaw;
+    this.worldPos.copy(pos);
+    this.facingYaw = yaw;
+    this.outfitIdx = outfitIdx;
+    this.voicePitchOffset = ((id * 37) % 10) * 0.03 - 0.14;
+
+    if (personality) {
+      this.personality = personality;
+    } else {
+      const roll = Math.random();
+      this.personality = roll < 0.34 ? 'fighter' : roll < 0.68 ? 'coward' : 'calm';
+    }
+    this.hasSidearm = this.personality === 'fighter' && Math.random() < 0.68;
+    this.wanderTarget.copy(pos);
+
     const outfit = DUMMY_OUTFITS[outfitIdx % DUMMY_OUTFITS.length];
+    this.baseShirtColor = new THREE.Color(outfit.shirt);
+    this.baseSkinColor = new THREE.Color(outfit.head);
 
     this.limbMatShirt = new THREE.MeshStandardMaterial({
       color: outfit.shirt,
-      roughness: 0.84,
-      metalness: 0.04,
-      flatShading: true,
+      roughness: 0.78,
+      metalness: 0.05,
     });
     this.limbMatPants = new THREE.MeshStandardMaterial({
       color: outfit.pants,
-      roughness: 0.86,
-      metalness: 0.04,
-      flatShading: true,
+      roughness: 0.82,
+      metalness: 0.05,
     });
     this.headMat = new THREE.MeshStandardMaterial({
       color: outfit.head,
-      roughness: 0.72,
+      roughness: 0.62,
       metalness: 0.02,
-      flatShading: true,
+    });
+    this.hairMat = new THREE.MeshStandardMaterial({
+      color: outfit.hair,
+      roughness: 0.88,
+      metalness: 0.04,
+    });
+    this.beltMat = new THREE.MeshStandardMaterial({
+      color: '#1b1d22',
+      roughness: 0.48,
+      metalness: 0.35,
+    });
+    this.bootMat = new THREE.MeshStandardMaterial({
+      color: '#14161a',
+      roughness: 0.54,
+      metalness: 0.18,
     });
     this.boneMat = new THREE.MeshStandardMaterial({
-      color: '#e5ddd0',
-      roughness: 0.65,
+      color: '#ede6d8',
+      roughness: 0.58,
       metalness: 0.04,
     });
     this.fleshMat = new THREE.MeshStandardMaterial({
-      color: '#6e080c',
-      roughness: 0.35,
-      metalness: 0.08,
-      emissive: '#280204',
-      emissiveIntensity: 0.45,
+      color: '#7a060b',
+      roughness: 0.24,
+      metalness: 0.12,
+      emissive: '#350205',
+      emissiveIntensity: 0.55,
     });
 
     this.initSkeleton();
@@ -162,12 +298,12 @@ export class RagdollDummy {
   }
 
   private toWorld(lx: number, ly: number, lz: number): THREE.Vector3 {
-    const c = Math.cos(this.yaw);
-    const s = Math.sin(this.yaw);
+    const c = Math.cos(this.facingYaw);
+    const s = Math.sin(this.facingYaw);
     return new THREE.Vector3(
-      this.spawnPos.x + lx * c + lz * s,
-      this.spawnPos.y + ly,
-      this.spawnPos.z - lx * s + lz * c
+      this.worldPos.x + lx * c + lz * s,
+      this.worldPos.y + ly,
+      this.worldPos.z - lx * s + lz * c
     );
   }
 
@@ -177,28 +313,32 @@ export class RagdollDummy {
       this.nodes.push({ pos: p.clone(), old: p.clone(), mass, radius });
     };
 
-    addNode(0, 0.94, 0, 2.2, 0.14); // 0 pelvis
-    addNode(0, 1.38, 0, 2.4, 0.16); // 1 spine/chest
-    addNode(0, 1.72, 0, 1.1, 0.13); // 2 head
-    addNode(-0.26, 1.4, 0, 0.9, 0.085); // 3 shoulder L
-    addNode(0.26, 1.4, 0, 0.9, 0.085); // 4 shoulder R
-    addNode(-0.34, 1.11, 0.04, 0.7, 0.075); // 5 elbow L
-    addNode(0.34, 1.11, 0.04, 0.7, 0.075); // 6 elbow R
-    addNode(-0.36, 0.84, 0.08, 0.5, 0.065); // 7 hand L
-    addNode(0.36, 0.84, 0.08, 0.5, 0.065); // 8 hand R
-    addNode(-0.13, 0.51, 0.02, 1.0, 0.09); // 9 knee L
-    addNode(0.13, 0.51, 0.02, 1.0, 0.09); // 10 knee R
-    addNode(-0.13, 0.09, 0.04, 0.8, 0.085); // 11 foot L
-    addNode(0.13, 0.09, 0.04, 0.8, 0.085); // 12 foot R
+    // Tight, anatomically connected skeleton — head sits squarely on neck!
+    addNode(0, 0.94, 0, 2.4, 0.13);       // 0 pelvis
+    addNode(0, 1.32, 0, 2.6, 0.15);       // 1 spine/upper chest
+    addNode(0, 1.48, 0, 1.2, 0.075);      // 2 neck base (connects chest -> head)
+    addNode(0, 1.63, 0, 1.15, 0.125);     // 3 head center
+    addNode(-0.24, 1.35, 0, 0.95, 0.08);  // 4 shoulder L
+    addNode(0.24, 1.35, 0, 0.95, 0.08);   // 5 shoulder R
+    addNode(-0.31, 1.07, 0.04, 0.72, 0.07);// 6 elbow L
+    addNode(0.31, 1.07, 0.04, 0.72, 0.07); // 7 elbow R
+    addNode(-0.32, 0.81, 0.08, 0.52, 0.06);// 8 hand L
+    addNode(0.32, 0.81, 0.08, 0.52, 0.06); // 9 hand R
+    addNode(-0.12, 0.51, 0.02, 1.1, 0.085);// 10 knee L
+    addNode(0.12, 0.51, 0.02, 1.1, 0.085); // 11 knee R
+    addNode(-0.12, 0.08, 0.04, 0.9, 0.08); // 12 foot L
+    addNode(0.12, 0.08, 0.04, 0.9, 0.08);  // 13 foot R
 
     const link = (a: number, b: number) => {
       const length = this.nodes[a].pos.distanceTo(this.nodes[b].pos);
       this.constraints.push({ a, b, length, active: true });
     };
 
-    // Structural skeleton
+    // Structural spine + connected neck + head
     link(NODE_PELVIS, NODE_SPINE);
-    link(NODE_SPINE, NODE_HEAD);
+    link(NODE_SPINE, NODE_NECK);
+    link(NODE_NECK, NODE_HEAD);
+    link(NODE_SPINE, NODE_HEAD); // posture stabilizer keeps head anchored firmly
     link(NODE_SPINE, NODE_SHOULDER_L);
     link(NODE_SPINE, NODE_SHOULDER_R);
     link(NODE_SHOULDER_L, NODE_SHOULDER_R);
@@ -212,9 +352,8 @@ export class RagdollDummy {
     link(NODE_KNEE_L, NODE_FOOT_L);
     link(NODE_PELVIS, NODE_KNEE_R);
     link(NODE_KNEE_R, NODE_FOOT_R);
-    // Soft posture stabilizers so torso resists folding flat like paper
-    link(NODE_PELVIS, NODE_HEAD);
     link(NODE_KNEE_L, NODE_KNEE_R);
+    link(NODE_PELVIS, NODE_NECK);
   }
 
   private createSegment(
@@ -223,7 +362,8 @@ export class RagdollDummy {
     nodeB: number,
     geo: THREE.BufferGeometry,
     mat: THREE.Material,
-    maxHp: number
+    maxHp: number,
+    isNeck = false
   ): SegmentVisual {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.castShadow = true;
@@ -232,53 +372,445 @@ export class RagdollDummy {
     this.group.add(mesh);
     this.hitMeshes.push(mesh);
     const baseLength = this.nodes[nodeA].pos.distanceTo(this.nodes[nodeB].pos);
-    const seg: SegmentVisual = { name, nodeA, nodeB, mesh, baseLength, hp: maxHp, maxHp, detached: false };
+    const seg: SegmentVisual = { name, nodeA, nodeB, mesh, baseLength, hp: maxHp, maxHp, detached: false, isNeck };
     this.segments.push(seg);
     return seg;
   }
 
-  private buildVisuals(): void {
-    // Torso (chest + stomach)
-    this.createSegment('chest', NODE_PELVIS, NODE_SPINE, new THREE.BoxGeometry(0.38, 0.52, 0.24), this.limbMatShirt, 100);
+  private addJoint(nodeIdx: number, radius: number, mat: THREE.Material, zone: BodyZone): void {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(radius, 8, 6), mat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.userData = { dummy: this, zone };
+    this.group.add(m);
+    this.hitMeshes.push(m);
+    this.joints.push({ nodeIdx, mesh: m });
+  }
 
-    // Head (with distinct mannequin face cross)
-    const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.27, 0.24), this.headMat);
+  private buildVisuals(): void {
+    // Contoured torso (chest + shoulders + waist belt)
+    const torsoMesh = this.createSegment(
+      'chest',
+      NODE_PELVIS,
+      NODE_SPINE,
+      new THREE.CylinderGeometry(0.185, 0.145, 0.48, 8),
+      this.limbMatShirt,
+      100
+    ).mesh;
+    torsoMesh.scale.set(1.18, 1, 0.72);
+    // Belt buckle accent on waist
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.065, 0.25), this.beltMat);
+    belt.position.set(0, -0.2, 0);
+    torsoMesh.add(belt);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.055, 0.04), new THREE.MeshStandardMaterial({ color: '#b5bcc4', metalness: 0.85, roughness: 0.25 }));
+    buckle.position.set(0, -0.2, 0.13);
+    torsoMesh.add(buckle);
+
+    // SOLID CONNECTED NECK bridging chest top directly into skull base!
+    this.createSegment(
+      'chest',
+      NODE_SPINE,
+      NODE_NECK,
+      new THREE.CylinderGeometry(0.068, 0.095, 0.26, 8),
+      this.headMat,
+      90,
+      true
+    );
+    // Upper neck socket cylinder going firmly inside the skull base
+    this.createSegment(
+      'head',
+      NODE_NECK,
+      NODE_HEAD,
+      new THREE.CylinderGeometry(0.065, 0.068, 0.21, 8),
+      this.headMat,
+      45,
+      true
+    );
+
+    // Rounded sculpted anatomical head with ears, brow, nose, eyes, mouth, and hair
+    const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.25, 0.22), this.headMat);
     headMesh.castShadow = true;
     headMesh.receiveShadow = true;
     headMesh.userData = { dummy: this, zone: 'head' as BodyZone };
-    const eyeMat = new THREE.MeshBasicMaterial({ color: '#1b1d22' });
-    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.025, 0.02), eyeMat);
-    eyeL.position.set(-0.05, 0.03, 0.12);
+
+    // Rounded cranium cap + hair variant
+    const hairStyle = this.outfitIdx % 3;
+    if (hairStyle !== 2) {
+      const hairTop = new THREE.Mesh(new THREE.BoxGeometry(0.225, 0.08, 0.235), this.hairMat);
+      hairTop.position.set(0, 0.115, -0.005);
+      headMesh.add(hairTop);
+    }
+    if (hairStyle === 1) {
+      const backHair = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.08), this.hairMat);
+      backHair.position.set(0, 0.04, -0.095);
+      headMesh.add(backHair);
+    } else if (this.personality === 'fighter') {
+      // Tactical cap brim for fighters
+      const brim = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.025, 0.12), this.beltMat);
+      brim.position.set(0, 0.095, 0.13);
+      headMesh.add(brim);
+    }
+
+    // Ears & nose bridge
+    const earGeo = new THREE.BoxGeometry(0.032, 0.06, 0.038);
+    const earL = new THREE.Mesh(earGeo, this.headMat);
+    earL.position.set(-0.112, 0.0, -0.01);
+    const earR = earL.clone();
+    earR.position.x = 0.112;
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.055, 0.045), this.headMat);
+    nose.position.set(0, -0.008, 0.118);
+
+    // Eyes, brows, and mouth
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#14161a' });
+    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.022, 0.018), eyeMat);
+    eyeL.position.set(-0.048, 0.032, 0.112);
     const eyeR = eyeL.clone();
-    eyeR.position.x = 0.05;
-    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.015, 0.02), eyeMat);
-    mouth.position.set(0, -0.05, 0.12);
-    headMesh.add(eyeL, eyeR, mouth);
+    eyeR.position.x = 0.048;
+    const browL = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.014, 0.02), this.hairMat);
+    browL.position.set(-0.048, 0.055, 0.114);
+    browL.rotation.z = this.personality === 'fighter' ? -0.25 : 0.05;
+    const browR = browL.clone();
+    browR.position.x = 0.048;
+    browR.rotation.z = this.personality === 'fighter' ? 0.25 : -0.05;
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.016, 0.018), eyeMat);
+    mouth.position.set(0, -0.065, 0.112);
+    headMesh.add(earL, earR, nose, eyeL, eyeR, browL, browR, mouth);
+
     this.group.add(headMesh);
     this.hitMeshes.push(headMesh);
-    this.detachedHeadMesh = headMesh;
+    this.headMeshRef = headMesh;
     this.segments.push({
       name: 'head',
-      nodeA: NODE_SPINE,
+      nodeA: NODE_NECK,
       nodeB: NODE_HEAD,
       mesh: headMesh,
-      baseLength: 0.34,
+      baseLength: 0.18,
       hp: 45,
       maxHp: 45,
       detached: false,
     });
 
-    // Arms
-    this.createSegment('armL', NODE_SHOULDER_L, NODE_ELBOW_L, new THREE.BoxGeometry(0.125, 0.32, 0.13), this.limbMatShirt, 55);
-    this.createSegment('armL', NODE_ELBOW_L, NODE_HAND_L, new THREE.BoxGeometry(0.105, 0.3, 0.11), this.headMat, 55);
-    this.createSegment('armR', NODE_SHOULDER_R, NODE_ELBOW_R, new THREE.BoxGeometry(0.125, 0.32, 0.13), this.limbMatShirt, 55);
-    this.createSegment('armR', NODE_ELBOW_R, NODE_HAND_R, new THREE.BoxGeometry(0.105, 0.3, 0.11), this.headMat, 55);
+    // Shoulder, elbow, knee & hip sphere joints so zero floating gaps appear when bending
+    this.addJoint(NODE_SHOULDER_L, 0.078, this.limbMatShirt, 'armL');
+    this.addJoint(NODE_SHOULDER_R, 0.078, this.limbMatShirt, 'armR');
+    this.addJoint(NODE_ELBOW_L, 0.058, this.limbMatShirt, 'armL');
+    this.addJoint(NODE_ELBOW_R, 0.058, this.limbMatShirt, 'armR');
+    this.addJoint(NODE_KNEE_L, 0.075, this.limbMatPants, 'legL');
+    this.addJoint(NODE_KNEE_R, 0.075, this.limbMatPants, 'legR');
+    this.addJoint(NODE_HAND_L, 0.052, this.headMat, 'armL');
+    this.addJoint(NODE_HAND_R, 0.052, this.headMat, 'armR');
 
-    // Legs
-    this.createSegment('legL', NODE_PELVIS, NODE_KNEE_L, new THREE.BoxGeometry(0.155, 0.45, 0.16), this.limbMatPants, 65);
-    this.createSegment('legL', NODE_KNEE_L, NODE_FOOT_L, new THREE.BoxGeometry(0.14, 0.44, 0.15), this.limbMatPants, 65);
-    this.createSegment('legR', NODE_PELVIS, NODE_KNEE_R, new THREE.BoxGeometry(0.155, 0.45, 0.16), this.limbMatPants, 65);
-    this.createSegment('legR', NODE_KNEE_R, NODE_FOOT_R, new THREE.BoxGeometry(0.14, 0.44, 0.15), this.limbMatPants, 65);
+    // Tapered cylindrical limbs (much sleeker & more realistic than blocky boxes!)
+    this.createSegment('armL', NODE_SHOULDER_L, NODE_ELBOW_L, new THREE.CylinderGeometry(0.062, 0.054, 0.31, 8), this.limbMatShirt, 55);
+    this.createSegment('armL', NODE_ELBOW_L, NODE_HAND_L, new THREE.CylinderGeometry(0.052, 0.044, 0.29, 8), this.headMat, 55);
+    this.createSegment('armR', NODE_SHOULDER_R, NODE_ELBOW_R, new THREE.CylinderGeometry(0.062, 0.054, 0.31, 8), this.limbMatShirt, 55);
+    this.createSegment('armR', NODE_ELBOW_R, NODE_HAND_R, new THREE.CylinderGeometry(0.052, 0.044, 0.29, 8), this.headMat, 55);
+
+    this.createSegment('legL', NODE_PELVIS, NODE_KNEE_L, new THREE.CylinderGeometry(0.082, 0.068, 0.45, 8), this.limbMatPants, 65);
+    const shinL = this.createSegment('legL', NODE_KNEE_L, NODE_FOOT_L, new THREE.CylinderGeometry(0.068, 0.058, 0.44, 8), this.limbMatPants, 65).mesh;
+    const bootL = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.095, 0.21), this.bootMat);
+    bootL.position.set(0, -0.22, 0.045);
+    shinL.add(bootL);
+
+    this.createSegment('legR', NODE_PELVIS, NODE_KNEE_R, new THREE.CylinderGeometry(0.082, 0.068, 0.45, 8), this.limbMatPants, 65);
+    const shinR = this.createSegment('legR', NODE_KNEE_R, NODE_FOOT_R, new THREE.CylinderGeometry(0.068, 0.058, 0.44, 8), this.limbMatPants, 65).mesh;
+    const bootR = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.095, 0.21), this.bootMat);
+    bootR.position.set(0, -0.22, 0.045);
+    shinR.add(bootR);
+
+    // Armed fighter pistol attached in right hand (visible when alive)
+    if (this.hasSidearm) {
+      const gun = new THREE.Group();
+      const slide = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.048, 0.19), this.beltMat);
+      slide.position.set(0, 0.02, 0.08);
+      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.1, 0.048), this.bootMat);
+      grip.position.set(0, -0.04, 0.01);
+      gun.add(slide, grip);
+      gun.position.set(0, -0.14, 0.02);
+      gun.rotation.x = Math.PI / 2;
+      this.sidearmGroup = gun;
+      this.group.add(gun);
+    }
+  }
+
+  public say(
+    text: string,
+    mood: 'calm' | 'panic' | 'hostile' | 'pain',
+    duration: number,
+    onSpeak?: (dummy: RagdollDummy, text: string, mood: 'calm' | 'panic' | 'hostile' | 'pain') => void
+  ): void {
+    if (!this.isAlive && mood !== 'pain') return;
+    if (this.speechTimer > 0.3 && mood === 'calm') return;
+    this.speechText = text;
+    this.speechMood = mood;
+    this.speechTimer = duration;
+    this.speechCooldown = mood === 'calm' ? 5.5 + Math.random() * 5 : 2.8 + Math.random() * 2;
+    onSpeak?.(this, text, mood);
+  }
+
+  public onHearGunshot(
+    origin: THREE.Vector3,
+    loud: boolean,
+    onSpeak: (d: RagdollDummy, t: string, m: 'calm' | 'panic' | 'hostile' | 'pain') => void
+  ): void {
+    if (!this.isAlive || this.isRagdoll) return;
+    const dist = this.worldPos.distanceTo(origin);
+    const hearRange = loud ? 34 : 14;
+    if (dist > hearRange) return;
+
+    this.threatMemory = Math.max(this.threatMemory, 8);
+    if (this.personality === 'coward') {
+      this.aiState = 'flee';
+      if (this.speechCooldown <= 0.6) {
+        this.say(pick(LINES_PANIC), 'panic', 2.8, onSpeak);
+      }
+    } else if (this.personality === 'fighter') {
+      this.aiState = 'fight';
+      if (this.speechCooldown <= 0.6) {
+        this.say(pick(LINES_HOSTILE_ATTACK), 'hostile', 2.5, onSpeak);
+      }
+    } else {
+      // Calm turns into startled flee when gunfire is close!
+      this.aiState = dist < 16 ? 'flee' : 'alert';
+      this.facingYaw = Math.atan2(origin.x - this.worldPos.x, origin.z - this.worldPos.z);
+      if (this.speechCooldown <= 0.6) {
+        this.say(dist < 16 ? pick(LINES_PANIC) : 'Did you hear that?!', dist < 16 ? 'panic' : 'calm', 2.6, onSpeak);
+      }
+    }
+  }
+
+  public updateAI(dt: number, ctx: AIContext): void {
+    if (this.speechTimer > 0) this.speechTimer = Math.max(0, this.speechTimer - dt);
+    if (this.speechCooldown > 0) this.speechCooldown = Math.max(0, this.speechCooldown - dt);
+    if (this.threatMemory > 0) this.threatMemory = Math.max(0, this.threatMemory - dt);
+    if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+
+    if (!this.isAlive || this.isRagdoll) {
+      if (this.sidearmGroup) this.sidearmGroup.visible = false;
+      return;
+    }
+
+    if (ctx.behaviorMode === 'static') {
+      this.applyStandingPose(0, false);
+      return;
+    }
+
+    // Effective behavior override from Sandbox/Settings
+    const effectivePersona: DummyPersonality =
+      ctx.behaviorMode === 'mixed'
+        ? this.personality
+        : ctx.behaviorMode === 'panic'
+          ? 'coward'
+          : ctx.behaviorMode === 'hostile'
+            ? 'fighter'
+            : 'calm';
+
+    const toPlayerX = ctx.playerPos.x - this.worldPos.x;
+    const toPlayerZ = ctx.playerPos.z - this.worldPos.z;
+    const distToPlayer = Math.hypot(toPlayerX, toPlayerZ);
+    const angleToPlayer = Math.atan2(toPlayerX, toPlayerZ);
+
+    // Sight check: react when player aims directly at them!
+    if (ctx.playerAimingAtDummyId === this.id && distToPlayer < 28) {
+      this.threatMemory = Math.max(this.threatMemory, 5.5);
+      if (effectivePersona === 'coward' && this.aiState !== 'flee') {
+        this.aiState = 'flee';
+        this.say(pick(LINES_PANIC), 'panic', 2.6, ctx.onDummySpeak);
+      } else if (effectivePersona === 'fighter' && this.aiState !== 'fight') {
+        this.aiState = 'fight';
+        this.say(pick(LINES_HOSTILE_WARN), 'hostile', 2.6, ctx.onDummySpeak);
+      } else if (effectivePersona === 'calm' && this.speechCooldown <= 0) {
+        this.say('Whoa! Easy with that!', 'panic', 2.4, ctx.onDummySpeak);
+      }
+    }
+
+    // Sight check: notice nearby dead ragdoll bodies
+    if (Math.random() < 0.08 && distToPlayer < 35) {
+      for (let i = 0; i < ctx.allDummies.length; i++) {
+        const other = ctx.allDummies[i];
+        if (other.id === this.id || other.isAlive || this.sawCorpseIds.has(other.id)) continue;
+        const d = this.worldPos.distanceTo(other.worldPos);
+        if (d < 11) {
+          this.sawCorpseIds.add(other.id);
+          this.threatMemory = Math.max(this.threatMemory, 7);
+          if (effectivePersona === 'fighter') {
+            this.aiState = 'fight';
+            this.say(pick(LINES_HOSTILE_ATTACK), 'hostile', 2.7, ctx.onDummySpeak);
+          } else {
+            this.aiState = 'flee';
+            this.say(pick(LINES_SAW_BODY), 'panic', 2.8, ctx.onDummySpeak);
+          }
+          break;
+        }
+      }
+    }
+
+    // Hostile mode engages automatically in sight
+    if (ctx.behaviorMode === 'hostile' && distToPlayer < 32) {
+      this.aiState = 'fight';
+    }
+
+    // Transition timers
+    this.stateTimer -= dt;
+    if (this.aiState === 'idle' || this.aiState === 'walk') {
+      if (this.stateTimer <= 0) {
+        if (Math.random() < 0.65) {
+          this.aiState = 'walk';
+          this.stateTimer = 2.5 + Math.random() * 4;
+          const r = 4 + Math.random() * 8;
+          const ang = Math.random() * Math.PI * 2;
+          this.wanderTarget.set(
+            THREE.MathUtils.clamp(this.spawnPos.x + Math.cos(ang) * r, ctx.bounds.minX + 1.4, ctx.bounds.maxX - 1.4),
+            0,
+            THREE.MathUtils.clamp(this.spawnPos.z + Math.sin(ang) * r, ctx.bounds.minZ + 1.4, ctx.bounds.maxZ - 1.4)
+          );
+        } else {
+          this.aiState = 'idle';
+          this.stateTimer = 1.6 + Math.random() * 2.8;
+        }
+      }
+      if (this.speechCooldown <= 0 && distToPlayer < 16 && Math.random() < 0.04) {
+        this.say(pick(LINES_CALM), 'calm', 2.8, ctx.onDummySpeak);
+      }
+    } else if (this.aiState === 'alert') {
+      this.facingYaw = THREE.MathUtils.lerp(this.facingYaw, angleToPlayer, Math.min(1, dt * 6));
+      if (this.threatMemory <= 0) this.aiState = 'idle';
+    } else if (this.aiState === 'flee' && this.threatMemory <= 0 && distToPlayer > 14) {
+      this.aiState = 'walk';
+      this.stateTimer = 2.5;
+    }
+
+    let moveX = 0;
+    let moveZ = 0;
+    let speed = 0;
+    let isRunning = false;
+
+    if (this.aiState === 'walk') {
+      const dx = this.wanderTarget.x - this.worldPos.x;
+      const dz = this.wanderTarget.z - this.worldPos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.6) {
+        moveX = dx / d;
+        moveZ = dz / d;
+        speed = 1.55;
+        this.facingYaw = Math.atan2(moveX, moveZ);
+      } else {
+        this.aiState = 'idle';
+        this.stateTimer = 1.2 + Math.random() * 2;
+      }
+    } else if (this.aiState === 'flee') {
+      const d = Math.max(0.1, distToPlayer);
+      moveX = -toPlayerX / d;
+      moveZ = -toPlayerZ / d;
+      speed = 4.25;
+      isRunning = true;
+      this.facingYaw = Math.atan2(moveX, moveZ);
+      if (this.speechCooldown <= 0 && distToPlayer < 18) {
+        this.say(pick(LINES_PANIC), 'panic', 2.4, ctx.onDummySpeak);
+      }
+    } else if (this.aiState === 'fight') {
+      this.facingYaw = angleToPlayer;
+      const desiredRange = this.hasSidearm ? 9.5 : 1.75;
+      if (distToPlayer > desiredRange) {
+        moveX = toPlayerX / Math.max(0.1, distToPlayer);
+        moveZ = toPlayerZ / Math.max(0.1, distToPlayer);
+        speed = this.hasSidearm ? 3.2 : 4.1;
+        isRunning = speed > 3.5;
+      } else if (this.hasSidearm && distToPlayer < 5.5) {
+        moveX = -toPlayerX / Math.max(0.1, distToPlayer);
+        moveZ = -toPlayerZ / Math.max(0.1, distToPlayer);
+        speed = 2.0;
+      }
+
+      // Attack player!
+      if (this.attackCooldown <= 0 && distToPlayer < (this.hasSidearm ? 24 : 2.3)) {
+        if (this.hasSidearm) {
+          this.attackCooldown = 0.85 + Math.random() * 0.65;
+          const muzzle = this.nodes[NODE_HAND_R].pos.clone().add(new THREE.Vector3(0, 0.25, 0));
+          ctx.onDummyAttackPlayer(this, 8, true, muzzle);
+        } else {
+          this.attackCooldown = 0.95;
+          ctx.onDummyAttackPlayer(this, 12, false, this.nodes[NODE_HAND_R].pos);
+          if (this.speechCooldown <= 0) {
+            this.say('Take that!', 'hostile', 1.4, ctx.onDummySpeak);
+          }
+        }
+      }
+    }
+
+    // Move with clean wall/prop collision + bounds clamp
+    if (speed > 0.01) {
+      const nextX = THREE.MathUtils.clamp(
+        this.worldPos.x + moveX * speed * dt,
+        ctx.bounds.minX + 0.8,
+        ctx.bounds.maxX - 0.8
+      );
+      const nextZ = THREE.MathUtils.clamp(
+        this.worldPos.z + moveZ * speed * dt,
+        ctx.bounds.minZ + 0.8,
+        ctx.bounds.maxZ - 0.8
+      );
+      if (!this.collidesWorld(nextX, this.worldPos.z, ctx.colliders)) this.worldPos.x = nextX;
+      if (!this.collidesWorld(this.worldPos.x, nextZ, ctx.colliders)) this.worldPos.z = nextZ;
+      this.walkPhase += dt * (isRunning ? 13.5 : 7.2);
+    } else {
+      this.walkPhase += dt * 1.6;
+    }
+
+    this.applyStandingPose(speed > 0.01 ? (isRunning ? 1.0 : 0.55) : 0, this.aiState === 'fight');
+  }
+
+  private collidesWorld(x: number, z: number, colliders: AABBCollider[]): boolean {
+    const r = 0.42;
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      if (c.maxY < 0.5 || c.minY > 1.8) continue;
+      if (x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private applyStandingPose(moveAmt: number, combatAim: boolean): void {
+    const bob = moveAmt > 0 ? Math.abs(Math.sin(this.walkPhase)) * 0.045 * moveAmt : Math.sin(this.walkPhase) * 0.008;
+    const legSwing = moveAmt > 0 ? Math.sin(this.walkPhase) * 0.22 * moveAmt : 0;
+    const armSwing = moveAmt > 0 ? -Math.sin(this.walkPhase) * 0.24 * moveAmt : 0;
+    const raiseHands = this.aiState === 'flee' ? 0.34 : 0;
+
+    const setNode = (idx: number, lx: number, ly: number, lz: number) => {
+      const p = this.toWorld(lx, ly, lz);
+      this.nodes[idx].pos.copy(p);
+      this.nodes[idx].old.copy(p);
+    };
+
+    setNode(NODE_PELVIS, 0, 0.94 + bob, 0);
+    setNode(NODE_SPINE, 0, 1.32 + bob, combatAim ? 0.03 : 0);
+    setNode(NODE_NECK, 0, 1.48 + bob, combatAim ? 0.04 : 0);
+    setNode(NODE_HEAD, 0, 1.63 + bob, combatAim ? 0.05 : 0);
+
+    setNode(NODE_SHOULDER_L, -0.24, 1.35 + bob, 0);
+    setNode(NODE_SHOULDER_R, 0.24, 1.35 + bob, 0);
+
+    setNode(NODE_ELBOW_L, -0.31, 1.08 + bob + raiseHands * 0.55, 0.04 + armSwing * 0.5 + raiseHands * 0.12);
+    setNode(NODE_HAND_L, -0.32, 0.82 + bob + raiseHands * 1.15, 0.08 + armSwing + raiseHands * 0.22);
+
+    if (combatAim && this.hasSidearm) {
+      setNode(NODE_ELBOW_R, 0.24, 1.24 + bob, 0.22);
+      setNode(NODE_HAND_R, 0.14, 1.32 + bob, 0.48);
+    } else if (combatAim) {
+      setNode(NODE_ELBOW_R, 0.28, 1.22 + bob, 0.16);
+      setNode(NODE_HAND_R, 0.22, 1.32 + bob + Math.sin(this.walkPhase * 2) * 0.06, 0.34);
+    } else {
+      setNode(NODE_ELBOW_R, 0.31, 1.08 + bob + raiseHands * 0.55, 0.04 - armSwing * 0.5 + raiseHands * 0.12);
+      setNode(NODE_HAND_R, 0.32, 0.82 + bob + raiseHands * 1.15, 0.08 - armSwing + raiseHands * 0.22);
+    }
+
+    setNode(NODE_KNEE_L, -0.12, 0.51 + Math.max(0, legSwing * 0.2), 0.02 + legSwing * 0.7);
+    setNode(NODE_FOOT_L, -0.12, 0.08 + Math.max(0, legSwing * 0.38), 0.04 + legSwing * 1.25);
+
+    setNode(NODE_KNEE_R, 0.12, 0.51 + Math.max(0, -legSwing * 0.2), 0.02 - legSwing * 0.7);
+    setNode(NODE_FOOT_R, 0.12, 0.08 + Math.max(0, -legSwing * 0.38), 0.04 - legSwing * 1.25);
   }
 
   public addWoundDecal(worldPoint: THREE.Vector3, worldNormal: THREE.Vector3, targetMesh: THREE.Mesh, size = 0.065): void {
@@ -288,13 +820,13 @@ export class RagdollDummy {
       oldest.geometry.dispose();
     }
     const wound = new THREE.Mesh(
-      new THREE.CircleGeometry(size, 7),
+      new THREE.CircleGeometry(size, 8),
       new THREE.MeshStandardMaterial({
-        color: '#4e0306',
-        roughness: 0.25,
-        metalness: 0.05,
-        emissive: '#220102',
-        emissiveIntensity: 0.3,
+        color: '#460205',
+        roughness: 0.18,
+        metalness: 0.12,
+        emissive: '#280103',
+        emissiveIntensity: 0.42,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
@@ -319,79 +851,98 @@ export class RagdollDummy {
     knockback: number,
     allowDismember: boolean,
     goreLevel: GoreLevel,
-    hitMesh: THREE.Mesh
-  ): { killed: boolean; dismembered: boolean; detachedMesh?: THREE.Mesh; detachedPos?: THREE.Vector3; stumpNode?: number } {
-    const mult = zone === 'head' ? 2.6 : zone === 'chest' ? 1.15 : zone === 'stomach' ? 1.0 : 0.72;
+    hitMesh: THREE.Mesh,
+    onSpeak?: (d: RagdollDummy, t: string, m: 'calm' | 'panic' | 'hostile' | 'pain') => void
+  ): { killed: boolean; dismembered: boolean; detachedMesh?: THREE.Object3D; detachedPos?: THREE.Vector3; stumpNode?: number } {
+    const mult = zone === 'head' ? 2.8 : zone === 'chest' ? 1.2 : zone === 'stomach' ? 1.05 : 0.72;
     const totalDmg = damage * mult;
     this.health -= totalDmg;
     this.lastHitZone = zone;
-    this.hitFlash = 0.14;
+    this.hitFlash = 0.16;
     const wasAlive = this.isAlive;
 
+    // Gradually stain shirt/skin darker crimson as damage piles on
     if (goreLevel !== 'off') {
+      const bloodFactor = Math.min(0.65, (1 - Math.max(0, this.health) / this.maxHealth) * 0.75);
+      this.limbMatShirt.color.copy(this.baseShirtColor).lerp(new THREE.Color('#5a0709'), bloodFactor * 0.75);
+      if (zone === 'head') {
+        this.headMat.color.copy(this.baseSkinColor).lerp(new THREE.Color('#6b080a'), 0.45);
+      }
       const normal = dir.clone().negate();
-      this.addWoundDecal(hitPoint, normal, hitMesh, zone === 'head' ? 0.058 : 0.072);
+      this.addWoundDecal(hitPoint, normal, hitMesh, zone === 'head' ? 0.068 : 0.082);
     }
 
-    // Trigger ragdoll on any hit (authentic physical sandbox!)
     this.isRagdoll = true;
-    this.bleedTimer = Math.max(this.bleedTimer, goreLevel === 'extreme' ? 8 : 5);
+    this.bleedTimer = Math.max(this.bleedTimer, goreLevel === 'extreme' ? 14 : 9);
+    this.twitchTimer = Math.max(this.twitchTimer, 2.2);
+    this.spurtTimer = Math.max(this.spurtTimer, goreLevel === 'extreme' ? 4.5 : goreLevel === 'realistic' ? 2.6 : 0.8);
+    this.spurtNodeIdx = this.zoneToPrimaryNode(zone);
+
     if (this.health <= 0 || zone === 'head') {
       this.isAlive = false;
     }
 
-    // Impulse force applied to impacted node(s)
-    const impulseScale = knockback * 0.022;
+    if (wasAlive && zone !== 'head' && onSpeak) {
+      this.say(pick(LINES_PAIN), 'pain', 2.0, onSpeak);
+    }
+
+    // Heavier, punchier ballistic knockback impulse
+    const impulseScale = knockback * 0.026;
     const imp = dir.clone().normalize().multiplyScalar(impulseScale);
     const nodeIdx = this.zoneToPrimaryNode(zone);
     this.applyImpulse(nodeIdx, imp);
-    // Slight sympathetic transfer to torso
-    this.applyImpulse(NODE_SPINE, imp.clone().multiplyScalar(0.32));
+    this.applyImpulse(NODE_SPINE, imp.clone().multiplyScalar(0.36));
+    this.applyImpulse(NODE_PELVIS, imp.clone().multiplyScalar(0.18));
 
     let dismembered = false;
-    let detachedMesh: THREE.Mesh | undefined;
+    let detachedMesh: THREE.Object3D | undefined;
     let detachedPos: THREE.Vector3 | undefined;
     let stumpNode: number | undefined;
 
     if (allowDismember && goreLevel !== 'off' && goreLevel !== 'low') {
-      const segs = this.segments.filter((s) => s.name === zone && !s.detached);
-      const dmgThreshold = zone === 'head' ? 58 : 66;
+      const segs = this.segments.filter((s) => s.name === zone && !s.detached && !s.isNeck);
+      const dmgThreshold = zone === 'head' ? 48 : 54;
       const shouldSever =
         zone !== 'chest' &&
         zone !== 'stomach' &&
-        (totalDmg >= dmgThreshold || (goreLevel === 'extreme' && Math.random() < 0.55));
+        (totalDmg >= dmgThreshold || (goreLevel === 'extreme' && Math.random() < 0.72));
 
       if (shouldSever && segs.length > 0) {
         dismembered = true;
         if (zone === 'head' && this.headAttached) {
           this.headAttached = false;
-          const headSeg = segs[0];
-          headSeg.detached = true;
+          this.segments.forEach((s) => {
+            if (s.name === 'head') {
+              s.detached = true;
+              s.mesh.visible = false;
+            }
+          });
           detachedPos = this.nodes[NODE_HEAD].pos.clone();
           detachedMesh = this.createSeveredHead();
-          headSeg.mesh.visible = false;
-          stumpNode = NODE_SPINE;
-          this.addBoneStump(NODE_SPINE, 0.06, 0.08);
+          stumpNode = NODE_NECK;
+          this.spurtNodeIdx = NODE_NECK;
+          this.spurtTimer = goreLevel === 'extreme' ? 7.5 : 4.5;
+          this.addBoneStump(NODE_NECK, 0.072, 0.11);
           this.constraints.forEach((c) => {
             if (c.a === NODE_HEAD || c.b === NODE_HEAD) c.active = false;
           });
           this.isAlive = false;
         } else if (zone !== 'head') {
-          const seg = segs[segs.length - 1]; // outer segment
+          const seg = segs[segs.length - 1];
           seg.detached = true;
           seg.mesh.visible = false;
           detachedPos = this.nodes[seg.nodeB].pos.clone();
           detachedMesh = this.createSeveredLimb(zone);
           stumpNode = seg.nodeA;
-          this.addBoneStump(seg.nodeA, 0.055, 0.065);
+          this.spurtNodeIdx = seg.nodeA;
+          this.spurtTimer = goreLevel === 'extreme' ? 6.0 : 3.5;
+          this.addBoneStump(seg.nodeA, 0.06, 0.075);
           this.constraints.forEach((c) => {
             if ((c.a === seg.nodeA && c.b === seg.nodeB) || (c.b === seg.nodeA && c.a === seg.nodeB)) {
               c.active = false;
             }
           });
-          if (zone === 'legL' || zone === 'legR') {
-            this.isAlive = false;
-          }
+          if (zone === 'legL' || zone === 'legR') this.isAlive = false;
         }
       }
     }
@@ -406,9 +957,9 @@ export class RagdollDummy {
   }
 
   private addBoneStump(nodeIdx: number, radius: number, length: number): void {
-    const stump = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.15, length, 8), this.fleshMat);
-    const bone = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.42, radius * 0.42, length * 1.4, 6), this.boneMat);
-    bone.position.y = length * 0.42;
+    const stump = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.18, length, 8), this.fleshMat);
+    const bone = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.42, radius * 0.42, length * 1.55, 6), this.boneMat);
+    bone.position.y = length * 0.5;
     stump.add(bone);
     stump.userData = { stumpNode: nodeIdx };
     this.group.add(stump);
@@ -416,31 +967,28 @@ export class RagdollDummy {
     if (seg) seg.stumpMesh = stump;
   }
 
-  private createSeveredHead(): THREE.Mesh {
+  private createSeveredHead(): THREE.Group {
     const g = new THREE.Group();
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.27, 0.24), this.headMat.clone());
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.25, 0.22), this.headMat.clone());
     head.castShadow = true;
     g.add(head);
-    const neckCap = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.09, 0.04, 8), this.fleshMat);
-    neckCap.position.y = -0.14;
-    g.add(neckCap);
-    const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.03, 0.08, 6), this.boneMat);
-    spine.position.y = -0.17;
-    g.add(spine);
-    const wrapper = new THREE.Mesh(new THREE.BoxGeometry(0.001, 0.001, 0.001), this.fleshMat);
-    wrapper.add(g);
-    return wrapper;
+    const neckCap = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.095, 0.05, 8), this.fleshMat);
+    neckCap.position.y = -0.13;
+    const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.03, 0.095, 6), this.boneMat);
+    spine.position.y = -0.175;
+    g.add(neckCap, spine);
+    return g;
   }
 
   private createSeveredLimb(zone: BodyZone): THREE.Mesh {
     const isArm = zone === 'armL' || zone === 'armR';
     const mat = isArm ? this.headMat : this.limbMatPants;
-    const limb = new THREE.Mesh(new THREE.BoxGeometry(isArm ? 0.11 : 0.14, isArm ? 0.3 : 0.42, isArm ? 0.11 : 0.15), mat);
+    const limb = new THREE.Mesh(new THREE.CylinderGeometry(isArm ? 0.05 : 0.068, isArm ? 0.044 : 0.058, isArm ? 0.3 : 0.44, 8), mat);
     limb.castShadow = true;
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 7), this.fleshMat);
-    cap.position.y = isArm ? 0.15 : 0.21;
-    const bone = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.075, 6), this.boneMat);
-    bone.position.y = isArm ? 0.19 : 0.25;
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.045, 7), this.fleshMat);
+    cap.position.y = isArm ? 0.15 : 0.22;
+    const bone = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.085, 6), this.boneMat);
+    bone.position.y = isArm ? 0.195 : 0.265;
     limb.add(cap, bone);
     return limb;
   }
@@ -473,18 +1021,26 @@ export class RagdollDummy {
   public step(dt: number, colliders: AABBCollider[], floorY = 0): void {
     if (this.hitFlash > 0) {
       this.hitFlash -= dt;
-      this.limbMatShirt.emissive.setHex(this.hitFlash > 0 ? 0x440606 : 0x000000);
+      this.limbMatShirt.emissive.setHex(this.hitFlash > 0 ? 0x520608 : 0x000000);
     }
-    if (this.bleedTimer > 0) {
-      this.bleedTimer = Math.max(0, this.bleedTimer - dt);
-    }
+    if (this.bleedTimer > 0) this.bleedTimer = Math.max(0, this.bleedTimer - dt);
+    if (this.spurtTimer > 0) this.spurtTimer = Math.max(0, this.spurtTimer - dt);
 
     if (!this.isRagdoll) {
       this.syncMeshes();
       return;
     }
 
-    const gravity = -19.5 * dt * dt;
+    // Subtle realistic death twitching for wounded ragdolls
+    if (this.twitchTimer > 0) {
+      this.twitchTimer = Math.max(0, this.twitchTimer - dt);
+      if (Math.random() < 0.08) {
+        const limbIdx = Math.random() > 0.5 ? NODE_HAND_L : Math.random() > 0.5 ? NODE_HAND_R : NODE_FOOT_L;
+        this.applyImpulse(limbIdx, new THREE.Vector3((Math.random() - 0.5) * 0.08, 0.06, (Math.random() - 0.5) * 0.08));
+      }
+    }
+
+    const gravity = -20.5 * dt * dt;
     const drag = 0.985;
 
     for (let i = 0; i < this.nodes.length; i++) {
@@ -495,8 +1051,8 @@ export class RagdollDummy {
       n.pos.y += gravity;
     }
 
-    // Distance constraints (6 iterations keeps skeleton taut and natural)
-    for (let iter = 0; iter < 6; iter++) {
+    // 8 solver iterations keeps head/neck/limbs rock-solid connected with zero stretching!
+    for (let iter = 0; iter < 8; iter++) {
       for (let i = 0; i < this.constraints.length; i++) {
         const c = this.constraints[i];
         if (!c.active) continue;
@@ -509,20 +1065,18 @@ export class RagdollDummy {
         const totalMass = na.mass + nb.mass;
         const wa = nb.mass / totalMass;
         const wb = na.mass / totalMass;
-        na.pos.addScaledVector(_tmpB, diff * wa * 0.92);
-        nb.pos.addScaledVector(_tmpB, -diff * wb * 0.92);
+        na.pos.addScaledVector(_tmpB, diff * wa * 0.96);
+        nb.pos.addScaledVector(_tmpB, -diff * wb * 0.96);
       }
 
-      // Floor & AABB prop/wall collisions
       for (let i = 0; i < this.nodes.length; i++) {
         const n = this.nodes[i];
         if (n.pos.y - n.radius < floorY) {
           n.pos.y = floorY + n.radius;
-          // Strong ground friction so ragdolls settle naturally
           const vx = n.pos.x - n.old.x;
           const vz = n.pos.z - n.old.z;
-          n.old.x = n.pos.x - vx * 0.62;
-          n.old.z = n.pos.z - vz * 0.62;
+          n.old.x = n.pos.x - vx * 0.6;
+          n.old.z = n.pos.z - vz * 0.6;
         }
         for (let k = 0; k < colliders.length; k++) {
           const box = colliders[k];
@@ -553,10 +1107,24 @@ export class RagdollDummy {
       }
     }
 
+    this.worldPos.set(this.nodes[NODE_PELVIS].pos.x, 0, this.nodes[NODE_PELVIS].pos.z);
     this.syncMeshes();
   }
 
   private syncMeshes(): void {
+    // Sync joint spheres
+    for (let i = 0; i < this.joints.length; i++) {
+      const j = this.joints[i];
+      j.mesh.position.copy(this.nodes[j.nodeIdx].pos);
+    }
+
+    // Sync sidearm prop in right hand when alive
+    if (this.sidearmGroup && this.isAlive && !this.isRagdoll) {
+      this.sidearmGroup.visible = this.aiState === 'fight';
+      this.sidearmGroup.position.copy(this.nodes[NODE_HAND_R].pos);
+      this.sidearmGroup.rotation.set(0, this.facingYaw, 0);
+    }
+
     for (let i = 0; i < this.segments.length; i++) {
       const seg = this.segments[i];
       if (seg.stumpMesh) {
@@ -565,13 +1133,17 @@ export class RagdollDummy {
       if (seg.detached) continue;
       const a = this.nodes[seg.nodeA].pos;
       const b = this.nodes[seg.nodeB].pos;
-      if (seg.name === 'head') {
+      if (seg.mesh === this.headMeshRef) {
         seg.mesh.position.copy(b);
-        _tmpDir.subVectors(b, a).normalize();
-        _quat.setFromUnitVectors(_upVec, _tmpDir);
-        seg.mesh.quaternion.copy(_quat);
         if (!this.isRagdoll) {
-          seg.mesh.rotation.y = this.yaw;
+          seg.mesh.rotation.set(0, this.facingYaw, 0);
+        } else {
+          _tmpDir.subVectors(b, a);
+          if (_tmpDir.lengthSq() > 0.00001) {
+            _tmpDir.normalize();
+            _quat.setFromUnitVectors(_upVec, _tmpDir);
+            seg.mesh.quaternion.copy(_quat);
+          }
         }
       } else {
         seg.mesh.position.copy(a).add(b).multiplyScalar(0.5);
@@ -581,12 +1153,11 @@ export class RagdollDummy {
           _quat.setFromUnitVectors(_upVec, _tmpDir);
           seg.mesh.quaternion.copy(_quat);
         }
-        if (!this.isRagdoll && seg.name === 'chest') {
-          seg.mesh.rotation.y = this.yaw;
+        if (!this.isRagdoll && seg.name === 'chest' && !seg.isNeck) {
+          seg.mesh.rotation.y = this.facingYaw;
         }
       }
     }
-    void this.detachedHeadMesh;
   }
 
   public dispose(scene: THREE.Scene): void {
@@ -599,9 +1170,13 @@ export class RagdollDummy {
       s.mesh.geometry.dispose();
       if (s.stumpMesh) s.stumpMesh.geometry.dispose();
     });
+    this.joints.forEach((j) => j.mesh.geometry.dispose());
     this.limbMatShirt.dispose();
     this.limbMatPants.dispose();
     this.headMat.dispose();
+    this.hairMat.dispose();
+    this.beltMat.dispose();
+    this.bootMat.dispose();
     this.boneMat.dispose();
     this.fleshMat.dispose();
   }
@@ -613,13 +1188,16 @@ export class GoreSystem {
   private poolTexture: THREE.CanvasTexture;
   private bloodDrops: BloodDrop[] = [];
   private bloodDropMesh: THREE.InstancedMesh;
-  private maxDrops = 520;
+  private maxDrops = 950;
   private decals: THREE.Mesh[] = [];
-  private maxDecals = 240;
+  private maxDecals = 320;
   private pools: BloodPool[] = [];
-  private maxPools = 24;
+  private maxPools = 36;
   private gibs: GibChunk[] = [];
   private decalGeo = new THREE.PlaneGeometry(1, 1);
+  private chunkGeo = new THREE.DodecahedronGeometry(0.055, 0);
+  private chunkMatMeat = new THREE.MeshStandardMaterial({ color: '#70060a', roughness: 0.25, metalness: 0.1 });
+  private chunkMatBone = new THREE.MeshStandardMaterial({ color: '#e6dece', roughness: 0.62 });
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -631,11 +1209,11 @@ export class GoreSystem {
     ];
     this.poolTexture = createBloodPoolTexture();
 
-    const dropGeo = new THREE.BoxGeometry(0.036, 0.036, 0.036);
+    const dropGeo = new THREE.BoxGeometry(0.04, 0.04, 0.04);
     const dropMat = new THREE.MeshStandardMaterial({
-      color: '#7c070a',
-      roughness: 0.22,
-      metalness: 0.1,
+      color: '#7e060a',
+      roughness: 0.16,
+      metalness: 0.14,
     });
     this.bloodDropMesh = new THREE.InstancedMesh(dropGeo, dropMat, this.maxDrops);
     this.bloodDropMesh.frustumCulled = false;
@@ -654,23 +1232,22 @@ export class GoreSystem {
     if (goreLevel === 'off') return;
     const count =
       goreLevel === 'low'
-        ? isHeadshot ? 10 : 6
+        ? isHeadshot ? 14 : 8
         : goreLevel === 'realistic'
-          ? isHeadshot ? 30 : 18
-          : isHeadshot ? 58 : 34;
+          ? isHeadshot ? 48 : 28
+          : isHeadshot ? 88 : 52;
 
     const dir = bulletDir.clone().normalize();
     for (let i = 0; i < count; i++) {
       const isMist = i % 3 === 0;
-      const spread = isMist ? 0.8 : 0.52;
-      const speed = (isMist ? 2.0 : 4.2) + Math.random() * (isHeadshot ? 5.8 : 3.6);
+      const spread = isMist ? 0.85 : 0.56;
+      const speed = (isMist ? 2.2 : 4.6) + Math.random() * (isHeadshot ? 6.8 : 4.2);
       const vel = dir.clone().multiplyScalar(speed);
       vel.x += (Math.random() - 0.5) * spread * speed;
-      vel.y += (Math.random() * 0.65 - 0.12) * speed * 0.65;
+      vel.y += (Math.random() * 0.72 - 0.1) * speed * 0.68;
       vel.z += (Math.random() - 0.5) * spread * speed;
 
-      // Occasional entry back-spray
-      if (i % 5 === 0) vel.multiplyScalar(-0.35);
+      if (i % 5 === 0) vel.multiplyScalar(-0.42);
 
       if (this.bloodDrops.length >= this.maxDrops) {
         this.bloodDrops.shift();
@@ -678,10 +1255,23 @@ export class GoreSystem {
       this.bloodDrops.push({
         pos: point.clone(),
         vel,
-        scale: isMist ? 1.6 + Math.random() * 1.4 : 0.6 + Math.random() * 0.9,
-        life: 0.5 + Math.random() * 0.9,
+        scale: isMist ? 1.85 + Math.random() * 1.5 : 0.65 + Math.random() * 1.1,
+        life: 0.55 + Math.random() * 1.0,
         isMist,
       });
+    }
+
+    // Extra fleshy & bone fragment gib chunks on headshots or extreme gore
+    if (goreLevel !== 'low' && (isHeadshot || goreLevel === 'extreme')) {
+      const chunkCount = isHeadshot ? (goreLevel === 'extreme' ? 8 : 4) : 3;
+      for (let c = 0; c < chunkCount; c++) {
+        const isBone = c % 3 === 0;
+        const m = new THREE.Mesh(this.chunkGeo, isBone ? this.chunkMatBone : this.chunkMatMeat);
+        const s = 0.6 + Math.random() * 0.9;
+        m.scale.set(s, s * 0.8, s * 1.1);
+        m.castShadow = true;
+        this.addGib(m, point.clone(), dir, 4.2 + Math.random() * 4.5);
+      }
     }
 
     if (spawnPool && this.pools.length < this.maxPools && goreLevel !== 'low') {
@@ -690,9 +1280,9 @@ export class GoreSystem {
         const mat = new THREE.MeshStandardMaterial({
           map: this.poolTexture,
           transparent: true,
-          opacity: 0.94,
-          roughness: 0.18,
-          metalness: 0.14,
+          opacity: 0.95,
+          roughness: 0.12,
+          metalness: 0.18,
           depthWrite: false,
           polygonOffset: true,
           polygonOffsetFactor: -1,
@@ -702,13 +1292,13 @@ export class GoreSystem {
         m.rotation.x = -Math.PI / 2;
         m.rotation.z = Math.random() * Math.PI * 2;
         m.position.set(point.x, 0.014, point.z);
-        m.scale.set(0.1, 0.1, 1);
+        m.scale.set(0.12, 0.12, 1);
         this.scene.add(m);
         this.pools.push({
           mesh: m,
-          targetScale: (goreLevel === 'extreme' ? 2.1 : 1.35) + Math.random() * 0.5,
-          scale: 0.12,
-          growSpeed: 0.28 + Math.random() * 0.16,
+          targetScale: (goreLevel === 'extreme' ? 2.65 : 1.7) + Math.random() * 0.6,
+          scale: 0.14,
+          growSpeed: 0.34 + Math.random() * 0.18,
           sourceNodeIdx: NODE_SPINE,
           dummy,
         });
@@ -716,19 +1306,19 @@ export class GoreSystem {
     }
   }
 
-  public addGib(mesh: THREE.Mesh, pos: THREE.Vector3, impulseDir: THREE.Vector3, speed: number): void {
+  public addGib(mesh: THREE.Object3D, pos: THREE.Vector3, impulseDir: THREE.Vector3, speed: number): void {
     mesh.position.copy(pos);
     this.scene.add(mesh);
     const vel = impulseDir.clone().normalize().multiplyScalar(speed);
-    vel.y += 2.6 + Math.random() * 2.2;
-    vel.x += (Math.random() - 0.5) * 2.5;
-    vel.z += (Math.random() - 0.5) * 2.5;
+    vel.y += 2.8 + Math.random() * 2.5;
+    vel.x += (Math.random() - 0.5) * 3.0;
+    vel.z += (Math.random() - 0.5) * 3.0;
     this.gibs.push({
       mesh,
       vel,
-      angVel: new THREE.Vector3(Math.random() * 14 - 7, Math.random() * 14 - 7, Math.random() * 14 - 7),
-      life: 16,
-      bleedTimer: 2.2,
+      angVel: new THREE.Vector3(Math.random() * 16 - 8, Math.random() * 16 - 8, Math.random() * 16 - 8),
+      life: 18,
+      bleedTimer: 3.0,
     });
   }
 
@@ -742,9 +1332,9 @@ export class GoreSystem {
     const mat = new THREE.MeshStandardMaterial({
       map: tex,
       transparent: true,
-      opacity: 0.92,
-      roughness: 0.22,
-      metalness: 0.08,
+      opacity: 0.94,
+      roughness: 0.16,
+      metalness: 0.12,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -769,8 +1359,8 @@ export class GoreSystem {
     const mat = new THREE.MeshStandardMaterial({
       map: tex,
       transparent: true,
-      opacity: 0.88,
-      roughness: 0.28,
+      opacity: 0.92,
+      roughness: 0.22,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -785,18 +1375,35 @@ export class GoreSystem {
   }
 
   public update(dt: number, decalsEnabled: boolean, dummies: RagdollDummy[], goreLevel: GoreLevel): void {
-    // Bleeding drips from recently shot dummies
     if (goreLevel !== 'off') {
+      const nowSec = performance.now() * 0.008;
       for (let i = 0; i < dummies.length; i++) {
         const d = dummies[i];
-        if (d.bleedTimer > 0 && Math.random() < (goreLevel === 'extreme' ? 0.36 : 0.16)) {
+        // Rhythmic arterial spurt arcing from severed stumps / wounds!
+        if (d.spurtTimer > 0) {
+          const pulse = Math.sin(nowSec + d.id * 1.7) > 0.15;
+          if (pulse && Math.random() < (goreLevel === 'extreme' ? 0.7 : 0.42)) {
+            const p = d.nodes[d.spurtNodeIdx].pos;
+            if (this.bloodDrops.length < this.maxDrops) {
+              this.bloodDrops.push({
+                pos: new THREE.Vector3(p.x, p.y + 0.04, p.z),
+                vel: new THREE.Vector3((Math.random() - 0.5) * 1.9, 2.2 + Math.random() * 1.9, (Math.random() - 0.5) * 1.9),
+                scale: 0.95 + Math.random() * 0.75,
+                life: 0.95,
+                isMist: false,
+              });
+            }
+          }
+        }
+        // Slow oozing bleed drips
+        if (d.bleedTimer > 0 && Math.random() < (goreLevel === 'extreme' ? 0.42 : 0.2)) {
           const p = d.nodes[NODE_SPINE].pos;
           if (this.bloodDrops.length < this.maxDrops) {
             this.bloodDrops.push({
-              pos: new THREE.Vector3(p.x + (Math.random() - 0.5) * 0.2, p.y, p.z + (Math.random() - 0.5) * 0.2),
-              vel: new THREE.Vector3((Math.random() - 0.5) * 1.4, Math.random() * 0.8, (Math.random() - 0.5) * 1.4),
-              scale: 0.75 + Math.random() * 0.5,
-              life: 0.8,
+              pos: new THREE.Vector3(p.x + (Math.random() - 0.5) * 0.22, p.y, p.z + (Math.random() - 0.5) * 0.22),
+              vel: new THREE.Vector3((Math.random() - 0.5) * 1.5, Math.random() * 0.9, (Math.random() - 0.5) * 1.5),
+              scale: 0.8 + Math.random() * 0.6,
+              life: 0.85,
               isMist: false,
             });
           }
@@ -804,18 +1411,17 @@ export class GoreSystem {
       }
     }
 
-    // Update blood drops
     let visible = 0;
     for (let i = this.bloodDrops.length - 1; i >= 0; i--) {
       const b = this.bloodDrops[i];
       b.life -= dt;
       b.vel.y -= 17.5 * dt;
-      b.vel.multiplyScalar(1 - Math.min(0.4, dt * (b.isMist ? 2.4 : 0.3)));
+      b.vel.multiplyScalar(1 - Math.min(0.4, dt * (b.isMist ? 2.4 : 0.28)));
       b.pos.addScaledVector(b.vel, dt);
 
       if (b.pos.y <= 0.01) {
-        if (decalsEnabled && !b.isMist && Math.random() < 0.42) {
-          this.spawnFloorDecal(b.pos.x, 0, b.pos.z, 0.28 + Math.random() * 0.46);
+        if (decalsEnabled && !b.isMist && Math.random() < 0.46) {
+          this.spawnFloorDecal(b.pos.x, 0, b.pos.z, 0.3 + Math.random() * 0.52);
         }
         this.bloodDrops.splice(i, 1);
         continue;
@@ -831,7 +1437,6 @@ export class GoreSystem {
     this.bloodDropMesh.count = visible;
     this.bloodDropMesh.instanceMatrix.needsUpdate = true;
 
-    // Expand pools smoothly beneath fallen bleeding dummies
     for (let i = 0; i < this.pools.length; i++) {
       const pool = this.pools[i];
       const n = pool.dummy.nodes[pool.sourceNodeIdx];
@@ -845,33 +1450,32 @@ export class GoreSystem {
       }
     }
 
-    // Update severed gib chunks
     for (let i = this.gibs.length - 1; i >= 0; i--) {
       const g = this.gibs[i];
       g.life -= dt;
-      g.vel.y -= 18 * dt;
+      g.vel.y -= 18.5 * dt;
       g.mesh.position.addScaledVector(g.vel, dt);
       g.mesh.rotation.x += g.angVel.x * dt;
       g.mesh.rotation.y += g.angVel.y * dt;
       g.mesh.rotation.z += g.angVel.z * dt;
-      if (g.mesh.position.y < 0.08) {
-        g.mesh.position.y = 0.08;
-        if (Math.abs(g.vel.y) > 1.2 && decalsEnabled) {
-          this.spawnFloorDecal(g.mesh.position.x, 0, g.mesh.position.z, 0.45);
+      if (g.mesh.position.y < 0.075) {
+        g.mesh.position.y = 0.075;
+        if (Math.abs(g.vel.y) > 1.1 && decalsEnabled) {
+          this.spawnFloorDecal(g.mesh.position.x, 0, g.mesh.position.z, 0.48 + Math.random() * 0.25);
         }
         g.vel.y *= -0.28;
         g.vel.x *= 0.65;
         g.vel.z *= 0.65;
         g.angVel.multiplyScalar(0.68);
       }
-      if (g.bleedTimer > 0 && Math.random() < 0.25) {
+      if (g.bleedTimer > 0 && Math.random() < 0.34) {
         g.bleedTimer -= dt;
         if (this.bloodDrops.length < this.maxDrops) {
           this.bloodDrops.push({
             pos: g.mesh.position.clone(),
-            vel: new THREE.Vector3((Math.random() - 0.5) * 1.5, Math.random() * 1.2, (Math.random() - 0.5) * 1.5),
-            scale: 0.9,
-            life: 0.5,
+            vel: new THREE.Vector3((Math.random() - 0.5) * 1.5, Math.random() * 1.3, (Math.random() - 0.5) * 1.5),
+            scale: 0.95,
+            life: 0.55,
             isMist: false,
           });
         }
@@ -907,6 +1511,9 @@ export class GoreSystem {
     this.bloodDropMesh.geometry.dispose();
     (this.bloodDropMesh.material as THREE.Material).dispose();
     this.decalGeo.dispose();
+    this.chunkGeo.dispose();
+    this.chunkMatMeat.dispose();
+    this.chunkMatBone.dispose();
     this.splatTextures.forEach((t) => t.dispose());
     this.poolTexture.dispose();
   }
