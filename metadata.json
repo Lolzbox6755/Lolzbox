@@ -1,0 +1,6 @@
+{
+  "name": "Lolzbox",
+  "description": "Low-poly 3D tactical ragdoll sandbox with custom character gear, body cam, weapon gunsmith, firing range, multiple maps, and realistic ballistics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
