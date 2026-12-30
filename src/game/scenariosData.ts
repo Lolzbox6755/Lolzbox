@@ -1,0 +1,120 @@
+import type { ScenarioDefinition, ScenarioId } from './types';
+
+export const SCENARIOS: ScenarioDefinition[] = [
+  {
+    id: 'hostage_bank',
+    title: 'Vault Lockdown',
+    codeName: 'OP-01',
+    mapId: 'bank',
+    difficulty: 'High Risk',
+    briefing:
+      'Armed robbers breached the main reserve vault and are holding employees inside the marble lobby. Enter fast, deploy flashbangs, and neutralize or arrest every suspect.',
+    objective: 'Clear all armed suspects inside Federal Bank and keep hostages unharmed.',
+    roe: 'Shout compliance [E] before firing on stunned suspects. Lethal force authorized if threatened.',
+    suspectCount: 7,
+    hostageCount: 3,
+    recommendedLoadout: ['mp5', 'm870', 'm4a1', 'glock18', 'ump45'],
+    parSeconds: 120,
+    previewImage: './src/assets/images/map_bank_heist_1798611440374.jpg',
+    flashbangs: 4,
+    swatPresetId: 'swat_breacher',
+  },
+  {
+    id: 'motel_breach',
+    title: 'Night Warrant',
+    codeName: 'OP-02',
+    mapId: 'motel',
+    difficulty: 'Elevated',
+    briefing:
+      'A high-value crew is holed up at the Roadway Motel off Interstate 42. Units have sealed the parking lot. Sweep the courtyard doors and clear every hostile.',
+    objective: 'Neutralize or arrest all motel suspects hiding across the courtyard.',
+    roe: 'Use flashbangs [G] to force suspects out of cover and secure arrests.',
+    suspectCount: 6,
+    hostageCount: 2,
+    recommendedLoadout: ['m4a1', 'spas12', 'ump45', 'm1911', 'p90'],
+    parSeconds: 95,
+    previewImage: './src/assets/images/map_motel_raid_1798611442306.jpg',
+    flashbangs: 4,
+    swatPresetId: 'swat_breacher',
+  },
+  {
+    id: 'ship_clear',
+    title: 'Black Tide',
+    codeName: 'OP-03',
+    mapId: 'ship',
+    difficulty: 'Critical',
+    briefing:
+      'Smugglers seized a container freighter drifting past North Pier in heavy dusk fog. Check tight container lanes carefully and secure the deck.',
+    objective: 'Eliminate or detain all smuggler crew members on the cargo deck.',
+    roe: 'Tight corners favor shotguns, SMGs, and flashbang sweeps.',
+    suspectCount: 9,
+    hostageCount: 2,
+    recommendedLoadout: ['scarh', 'aa12', 'mp5', 'revolver', 'p90'],
+    parSeconds: 150,
+    previewImage: './src/assets/images/map_cargo_ship_1798611440883.jpg',
+    flashbangs: 5,
+    swatPresetId: 'fbi_hrt',
+  },
+  {
+    id: 'mall_lockdown',
+    title: 'Atrium Sweep',
+    codeName: 'OP-04',
+    mapId: 'mall',
+    difficulty: 'High Risk',
+    briefing:
+      'Multiple armed gunmen disrupted the Westgate Grand Mall atrium. Civilians are scattered around the central fountain and storefronts.',
+    objective: 'Protect shoppers and clear all gunmen from the Grand Mall.',
+    roe: 'Watch your background before firing near civilians.',
+    suspectCount: 8,
+    hostageCount: 4,
+    recommendedLoadout: ['m4a1', 'p90', 'vector', 'm1911', 'm870'],
+    parSeconds: 135,
+    previewImage: './src/assets/images/map_grand_mall_1798597901244.jpg',
+    flashbangs: 4,
+    swatPresetId: 'swat_breacher',
+  },
+  {
+    id: 'mansion_warrant',
+    title: 'Glass Estate',
+    codeName: 'OP-05',
+    mapId: 'mansion',
+    difficulty: 'Elevated',
+    briefing:
+      'Cartel security locked down a coastal glass residence at twilight. Move along the travertine terrace and infinity pool to serve the warrant.',
+    objective: 'Neutralize or arrest every armed guard on the estate grounds.',
+    roe: 'Suppressed carbines and NVG optics excel across glass sightlines.',
+    suspectCount: 7,
+    hostageCount: 2,
+    recommendedLoadout: ['scarh', 'm4a1', 'famas', 'deagle', 'awp'],
+    parSeconds: 120,
+    previewImage: './src/assets/images/map_mansion_estate_1798611442876.jpg',
+    flashbangs: 4,
+    swatPresetId: 'ghost_recon',
+  },
+  {
+    id: 'hospital_blackout',
+    title: 'Cold Ward',
+    codeName: 'OP-06',
+    mapId: 'hospital',
+    difficulty: 'Routine',
+    briefing:
+      'Squatters and armed fugitives broke into the abandoned East Wing of Mercy Hospital. Clear the checkered corridors room by room.',
+    objective: 'Clear all suspects inside the abandoned hospital wing.',
+    roe: 'Standard patrol entry rules. Expect aggressive close-quarters resistance.',
+    suspectCount: 6,
+    hostageCount: 1,
+    recommendedLoadout: ['ump45', 'm870', 'glock18', 'mp5', 'ak47'],
+    parSeconds: 100,
+    previewImage: './src/assets/images/map_abandoned_hospital_1798611440584.jpg',
+    flashbangs: 3,
+    swatPresetId: 'medic_tac',
+  },
+];
+
+export const SCENARIO_MAP: Record<ScenarioId, ScenarioDefinition> = SCENARIOS.reduce(
+  (acc, s) => {
+    acc[s.id] = s;
+    return acc;
+  },
+  {} as Record<ScenarioId, ScenarioDefinition>
+);

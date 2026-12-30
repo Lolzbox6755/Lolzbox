@@ -5,8 +5,18 @@ import { buildCharacterModel } from './characterModel';
 import { buildMap, type BuiltMap } from './mapBuilder';
 import { GoreSystem, NODE_HEAD, RagdollDummy, type BodyZone, type DummyPersonality } from './ragdoll';
 import { MAP_LOOKUP } from './mapsData';
+import { SCENARIO_MAP } from './scenariosData';
 import { buildWeaponModel, type BuiltWeaponModel } from './weaponModels';
-import { computeWeaponStats, WEAPON_MAP } from './weaponsData';
+import { computeWeaponStats, WEAPON_MAP, WEAPONS } from './weaponsData';
+import {
+  DEFAULT_MODS,
+  STREAM_CHAT_BAG,
+  STREAM_CHAT_EXPLOSION,
+  STREAM_CHAT_HEADSHOT,
+  STREAM_CHAT_IDLE,
+  STREAM_CHAT_KILL,
+  STREAM_USERS,
+} from './modsData';
 import type {
   CharacterConfig,
   DummyBehaviorMode,
@@ -14,8 +24,11 @@ import type {
   GameSettings,
   HudTelemetry,
   MapId,
+  ModsState,
+  ScenarioId,
   ScreenId,
   SpeechBubbleData,
+  StreamComment,
   WeaponAttachments,
   WeaponId,
 } from './types';
@@ -44,6 +57,14 @@ interface DroppedMag {
   vel: THREE.Vector3;
   angVel: THREE.Vector3;
   life: number;
+}
+
+interface ExplosionFx {
+  mesh: THREE.Mesh;
+  light: THREE.PointLight;
+  age: number;
+  maxAge: number;
+  maxScale: number;
 }
 
 export interface EngineCallbacks {
@@ -103,19 +124,24 @@ export class GameEngine {
   private gore: GoreSystem | null = null;
   private dummies: RagdollDummy[] = [];
   private nextDummyId = 1;
-  private loadout: WeaponId[] = ['ak47', 'm4a1', 'm870', 'deagle', 'awp'];
+  private loadout: WeaponId[] = ['ak47', 'aa12', 'm82', 'rpg7', 'revolver'];
   private activeSlot = 0;
+  private equippedWeaponId: WeaponId = 'ak47';
+  private armed = false;
   private attachmentsMap: Record<WeaponId, WeaponAttachments>;
   private characterConfig: CharacterConfig;
   private settings: GameSettings;
+  private mods: ModsState = { ...DEFAULT_MODS };
 
   // Weapon ammo state per weapon id
   private ammoState = new Map<WeaponId, { inMag: number; reserve: number }>();
   private viewModelGroup = new THREE.Group();
+  private bagViewModel = new THREE.Group();
   private viewModel: BuiltWeaponModel | null = null;
   private muzzleFlashMesh: THREE.Mesh;
   private muzzleLight: THREE.PointLight;
   private muzzleFlashTimer = 0;
+  private minigunSpinVel = 0;
   private laserLine: THREE.Line;
   private laserDot: THREE.Mesh;
 
@@ -158,6 +184,8 @@ export class GameEngine {
   private holeGeo = new THREE.CircleGeometry(0.038, 6);
   private holeMat = new THREE.MeshBasicMaterial({ color: '#111215', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide });
   private droppedMags: DroppedMag[] = [];
+  private explosions: ExplosionFx[] = [];
+  private explosionGeo = new THREE.SphereGeometry(0.6, 12, 10);
 
   // Gameplay stats / flags
   private gameMode: GameMode = 'standard';
@@ -166,6 +194,7 @@ export class GameEngine {
   private playerHurtFlash = 0;
   private playerRegenDelay = 0;
   private isSlowMo = false;
+  private killSlowMoTimer = 0;
   private bagOpen = false;
   private kills = 0;
   private headshots = 0;
@@ -181,19 +210,44 @@ export class GameEngine {
   private touchLookDelta = { x: 0, y: 0 };
   private projVec = new THREE.Vector3();
 
+  // Live Stream Mod simulation
+  private streamViewers = 84;
+  private streamLikes = 214;
+  private streamElapsed = 0;
+  private streamCommentTimer = 1.6;
+  private streamNextId = 1;
+  private streamComments: StreamComment[] = [];
+
+  // SWAT & Tactical Scenario state
+  private scenarioId: ScenarioId | null = null;
+  private scenarioTitle = '';
+  private scenarioObjective = '';
+  private criminalsTotal = 0;
+  private hostagesTotal = 0;
+  private suspectsArrested = 0;
+  private swatScore = 0;
+  private missionStatus: HudTelemetry['missionStatus'] = 'none';
+  private missionElapsed = 0;
+  private flashbangCount = 0;
+  private breachFlash = 0;
+  private lastCallout = '';
+  private calloutTimer = 0;
+
   constructor(
     container: HTMLElement,
     characterConfig: CharacterConfig,
     loadout: WeaponId[],
     attachmentsMap: Record<WeaponId, WeaponAttachments>,
     settings: GameSettings,
-    callbacks: EngineCallbacks
+    callbacks: EngineCallbacks,
+    mods: ModsState = { ...DEFAULT_MODS }
   ) {
     this.container = container;
     this.characterConfig = characterConfig;
     this.loadout = loadout;
     this.attachmentsMap = attachmentsMap;
     this.settings = settings;
+    this.mods = { ...mods };
     this.callbacks = callbacks;
     this.isSoftwareGl = detectSoftwareGl();
 
@@ -281,6 +335,11 @@ export class GameEngine {
     this.viewModelGroup.add(this.muzzleFlashMesh, this.muzzleLight);
     this.camera.add(this.viewModelGroup);
 
+    // 3D Tactical Duffel Bag held on spawn before pulling out a weapon
+    this.buildBagViewModel();
+    this.bagViewModel.visible = false;
+    this.camera.add(this.bagViewModel);
+
     // Laser beam
     const laserGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -10)]);
     this.laserLine = new THREE.Line(
@@ -343,7 +402,7 @@ export class GameEngine {
 
   private handlePointerDown = (e: PointerEvent): void => {
     this.audio.unlock();
-    if (this.mode === 'character' || this.mode === 'gunsmith' || this.mode === 'menu' || this.mode === 'loadout' || this.mode === 'mode') {
+    if (this.mode === 'character' || this.mode === 'gunsmith' || this.mode === 'menu' || this.mode === 'loadout' || this.mode === 'mode' || this.mode === 'mods') {
       this.isDraggingShowcase = true;
       this.lastDragX = e.clientX;
       this.lastDragY = e.clientY;
@@ -374,7 +433,7 @@ export class GameEngine {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
-    if (this.isDraggingShowcase && (this.mode === 'character' || this.mode === 'gunsmith' || this.mode === 'menu' || this.mode === 'loadout' || this.mode === 'mode')) {
+    if (this.isDraggingShowcase && (this.mode === 'character' || this.mode === 'gunsmith' || this.mode === 'menu' || this.mode === 'loadout' || this.mode === 'mode' || this.mode === 'mods')) {
       const dx = e.clientX - this.lastDragX;
       const dy = e.clientY - this.lastDragY;
       this.lastDragX = e.clientX;
@@ -419,6 +478,10 @@ export class GameEngine {
       this.toggleSlowMo();
     } else if (code === 'KeyF' && !this.bagOpen) {
       this.spawnDummyInFront();
+    } else if (code === 'KeyG' && !this.bagOpen) {
+      this.throwFlashbang();
+    } else if (code === 'KeyE' && !this.bagOpen) {
+      this.shoutCompliance();
     } else if (code === 'KeyC') {
       this.isCrouching = !this.isCrouching;
     } else if (code === 'Digit1') {
@@ -447,7 +510,8 @@ export class GameEngine {
     this.mode = mode;
     if (mode === 'playing') {
       this.showcaseGroup.visible = false;
-      this.viewModelGroup.visible = true;
+      this.viewModelGroup.visible = this.armed;
+      this.bagViewModel.visible = !this.armed;
       if (this.map) {
         this.scene.background = new THREE.Color(this.map.skyColor);
         this.scene.fog = new THREE.Fog(this.map.fogColor, this.map.fogNear, this.map.fogFar);
@@ -464,6 +528,7 @@ export class GameEngine {
       this.bagOpen = false;
       this.showcaseGroup.visible = true;
       this.viewModelGroup.visible = false;
+      this.bagViewModel.visible = false;
       this.laserLine.visible = false;
       this.laserDot.visible = false;
       if (this.map) this.map.group.visible = false;
@@ -513,6 +578,78 @@ export class GameEngine {
     if (this.mode === 'playing' && !this.isAds) {
       this.camera.fov = settings.fov;
       this.camera.updateProjectionMatrix();
+    }
+  }
+
+  public updateMods(mods: ModsState): void {
+    const wasStreaming = this.mods.livestream;
+    const prevBig = this.mods.bigDummies;
+    this.mods = { ...mods };
+    if (mods.livestream && !wasStreaming) {
+      this.streamViewers = 64 + Math.floor(Math.random() * 80);
+      this.streamLikes = 140 + Math.floor(Math.random() * 120);
+      this.streamElapsed = 0;
+      this.streamComments = [];
+      this.pushStreamComment(STREAM_CHAT_IDLE);
+      this.pushStreamComment(['LIVE IS UP!! W STREAM', 'yo open the bag bro!']);
+    }
+    if (mods.bigDummies !== prevBig && this.mode === 'playing' && this.map) {
+      this.resetDummiesAndBlood();
+    }
+    this.emitHud();
+  }
+
+  private buildBagViewModel(): void {
+    const fabric = new THREE.MeshStandardMaterial({ color: '#1b1f26', roughness: 0.88, metalness: 0.08 });
+    const trim = new THREE.MeshStandardMaterial({ color: '#2b323d', roughness: 0.72, metalness: 0.25 });
+    const accent = new THREE.MeshStandardMaterial({ color: '#e85d04', roughness: 0.52, metalness: 0.15 });
+    const metal = new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.35, metalness: 0.85 });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.22, 0.22), fabric);
+    body.castShadow = true;
+    this.bagViewModel.add(body);
+
+    const endCapL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.03, 14), trim);
+    endCapL.rotation.z = Math.PI / 2;
+    endCapL.position.x = -0.195;
+    const endCapR = endCapL.clone();
+    endCapR.position.x = 0.195;
+    this.bagViewModel.add(endCapL, endCapR);
+
+    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.04), trim);
+    pocket.position.set(0, -0.02, 0.12);
+    this.bagViewModel.add(pocket);
+
+    const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.014, 0.022), metal);
+    zipper.position.set(0, 0.112, 0);
+    const pullTab = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.018, 0.01), accent);
+    pullTab.position.set(0.09, 0.12, 0.018);
+    this.bagViewModel.add(zipper, pullTab);
+
+    const strapL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.08, 0.025), accent);
+    strapL.position.set(-0.08, 0.145, 0);
+    const strapR = strapL.clone();
+    strapR.position.x = 0.08;
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.028, 0.032), trim);
+    handle.position.set(0, 0.18, 0);
+    this.bagViewModel.add(strapL, strapR, handle);
+
+    this.bagViewModel.position.set(0.22, -0.28, -0.52);
+    this.bagViewModel.rotation.set(0.18, -0.32, 0.08);
+  }
+
+  private pushStreamComment(pool: string[]): void {
+    const user = STREAM_USERS[Math.floor(Math.random() * STREAM_USERS.length)];
+    const text = pool[Math.floor(Math.random() * pool.length)];
+    this.streamComments.push({
+      id: this.streamNextId++,
+      user: user.name,
+      color: user.color,
+      text,
+      badge: user.badge,
+    });
+    if (this.streamComments.length > 7) {
+      this.streamComments.shift();
     }
   }
 
@@ -586,7 +723,47 @@ export class GameEngine {
     this.showcaseGroup.add(char);
   }
 
-  public deployMap(mapId: MapId): void {
+  public deploySwat(mapId: MapId): void {
+    this.gameMode = 'swat';
+    const mapDef = MAP_LOOKUP[mapId];
+    this.deployMap(mapId, {
+      swatMode: true,
+      scenarioId: null,
+      title: `SWAT Raid: ${mapDef.name}`,
+      objective: 'Neutralize or arrest every armed suspect. Keep civilians safe.',
+      suspectCount: Math.max(6, Math.min(10, mapDef.dummyCount)),
+      hostageCount: 2,
+      flashbangs: 5,
+    });
+  }
+
+  public deployScenario(scenarioId: ScenarioId): void {
+    const sc = SCENARIO_MAP[scenarioId];
+    if (!sc) return;
+    this.gameMode = 'scenarios';
+    this.deployMap(sc.mapId, {
+      swatMode: true,
+      scenarioId: sc.id,
+      title: `${sc.codeName} · ${sc.title}`,
+      objective: sc.objective,
+      suspectCount: sc.suspectCount,
+      hostageCount: sc.hostageCount,
+      flashbangs: sc.flashbangs,
+    });
+  }
+
+  public deployMap(
+    mapId: MapId,
+    options?: {
+      swatMode?: boolean;
+      scenarioId?: ScenarioId | null;
+      title?: string;
+      objective?: string;
+      suspectCount?: number;
+      hostageCount?: number;
+      flashbangs?: number;
+    }
+  ): void {
     this.clearCurrentMap();
     this.mapId = mapId;
     const mapDef = MAP_LOOKUP[mapId];
@@ -594,15 +771,16 @@ export class GameEngine {
     this.map = buildMap(mapId, this.scene, this.settings.shadowQuality, this.isSoftwareGl);
     this.gore = new GoreSystem(this.scene);
 
-    // Initialize ammo for all weapons in loadout
+    // Initialize ammo for ALL 20 weapons so anything grabbed from the bag is loaded & ready
     this.ammoState.clear();
-    this.loadout.forEach((id) => {
-      const def = WEAPON_MAP[id];
-      const computed = computeWeaponStats(def, this.attachmentsMap[id]);
-      this.ammoState.set(id, { inMag: computed.effectiveMag, reserve: def.reserveAmmo * 2 });
+    WEAPONS.forEach((def) => {
+      const computed = computeWeaponStats(def, this.attachmentsMap[def.id]);
+      this.ammoState.set(def.id, { inMag: computed.effectiveMag, reserve: def.reserveAmmo * 3 });
     });
 
     this.activeSlot = 0;
+    this.equippedWeaponId = this.loadout[0] ?? 'ak47';
+    this.armed = false; // Spawn holding the closed Tactical Bag!
     this.kills = 0;
     this.headshots = 0;
     this.rangeScore = 0;
@@ -610,8 +788,32 @@ export class GameEngine {
     this.playerHurtFlash = 0;
     this.playerRegenDelay = 0;
     this.isSlowMo = false;
+    this.killSlowMoTimer = 0;
     this.bagOpen = false;
     this.lastHitZone = '';
+
+    const isSwat = Boolean(options?.swatMode || this.gameMode === 'swat' || this.gameMode === 'scenarios');
+    this.scenarioId = options?.scenarioId ?? null;
+    this.scenarioTitle = options?.title ?? (isSwat ? `SWAT Raid: ${mapDef.name}` : '');
+    this.scenarioObjective = options?.objective ?? (isSwat ? 'Neutralize or arrest every armed suspect.' : '');
+    this.suspectsArrested = 0;
+    this.swatScore = 0;
+    this.missionElapsed = 0;
+    this.breachFlash = 0;
+    this.flashbangCount = isSwat ? (options?.flashbangs ?? 4) : 3;
+    this.lastCallout = isSwat ? 'Entry team on station. Breach when ready.' : '';
+    this.calloutTimer = isSwat ? 3.5 : 0;
+    this.missionStatus = isSwat ? 'active' : 'none';
+    this.criminalsTotal = 0;
+    this.hostagesTotal = 0;
+
+    if (this.mods.livestream) {
+      this.streamViewers = 92 + Math.floor(Math.random() * 140);
+      this.streamLikes = 180 + Math.floor(Math.random() * 90);
+      this.streamElapsed = 0;
+      this.streamComments = [];
+      this.pushStreamComment(['CHAT HE JUST DROPPED IN!!', 'open the bag bro!!', 'W graphics omg']);
+    }
 
     // Spawn player
     this.playerPos.set(this.map.playerSpawn.x, 1.65, this.map.playerSpawn.z);
@@ -620,17 +822,132 @@ export class GameEngine {
     this.playerVelY = 0;
     this.isGrounded = true;
 
-    // Spawn map ragdoll dummies
+    // Spawn map ragdoll dummies (criminals + hostages in SWAT/Scenario mode)
     this.dummies = [];
-    this.map.dummySpawns.forEach((sp, i) => {
-      const d = new RagdollDummy(this.nextDummyId++, sp.pos, sp.yaw, i);
-      this.dummies.push(d);
-      this.scene.add(d.group);
-    });
+    const scale = this.mods.bigDummies ? 1.45 : 1;
+    const baseSpawns = this.map.dummySpawns;
+    const pickSpawn = (idx: number): { pos: THREE.Vector3; yaw: number } => {
+      if (baseSpawns.length === 0) return { pos: new THREE.Vector3(0, 0, 0), yaw: 0 };
+      if (idx < baseSpawns.length) return baseSpawns[idx];
+      const base = baseSpawns[idx % baseSpawns.length];
+      const angle = idx * 1.9;
+      const offsetPos = new THREE.Vector3(
+        THREE.MathUtils.clamp(base.pos.x + Math.cos(angle) * 2.4, this.map!.bounds.minX + 1.4, this.map!.bounds.maxX - 1.4),
+        0,
+        THREE.MathUtils.clamp(base.pos.z + Math.sin(angle) * 2.4, this.map!.bounds.minZ + 1.4, this.map!.bounds.maxZ - 1.4)
+      );
+      return { pos: offsetPos, yaw: base.yaw + 0.4 };
+    };
+
+    if (isSwat) {
+      const suspects = options?.suspectCount ?? Math.max(6, baseSpawns.length - 2);
+      const hostages = options?.hostageCount ?? 2;
+      this.criminalsTotal = suspects;
+      this.hostagesTotal = hostages;
+      for (let i = 0; i < suspects; i++) {
+        const sp = pickSpawn(i);
+        const d = new RagdollDummy(this.nextDummyId++, sp.pos, sp.yaw, i, 'fighter', scale, 'criminal');
+        this.dummies.push(d);
+        this.scene.add(d.group);
+      }
+      for (let j = 0; j < hostages; j++) {
+        const sp = pickSpawn(suspects + j);
+        const d = new RagdollDummy(this.nextDummyId++, sp.pos, sp.yaw, j + 2, 'coward', scale, 'hostage');
+        this.dummies.push(d);
+        this.scene.add(d.group);
+      }
+      this.audio.playRadioChirp();
+    } else {
+      baseSpawns.forEach((sp, i) => {
+        const d = new RagdollDummy(this.nextDummyId++, sp.pos, sp.yaw, i, undefined, scale);
+        this.dummies.push(d);
+        this.scene.add(d.group);
+        if (this.mods.swarmMode) {
+          const offset = new THREE.Vector3((Math.random() - 0.5) * 3.8, 0, (Math.random() - 0.5) * 3.8);
+          const extraPos = sp.pos.clone().add(offset);
+          extraPos.x = THREE.MathUtils.clamp(extraPos.x, this.map!.bounds.minX + 1.4, this.map!.bounds.maxX - 1.4);
+          extraPos.z = THREE.MathUtils.clamp(extraPos.z, this.map!.bounds.minZ + 1.4, this.map!.bounds.maxZ - 1.4);
+          const d2 = new RagdollDummy(this.nextDummyId++, extraPos, sp.yaw + (Math.random() - 0.5), i + 3, undefined, scale);
+          this.dummies.push(d2);
+          this.scene.add(d2.group);
+        }
+      });
+    }
 
     this.setMode('playing');
     this.equipCurrentWeapon();
+    this.viewModelGroup.visible = false;
+    this.bagViewModel.visible = true;
     this.emitHud();
+  }
+
+  public throwFlashbang(): void {
+    if (this.mode !== 'playing' || this.bagOpen) return;
+    if (this.flashbangCount <= 0) {
+      this.setCallout('Out of flashbangs.');
+      return;
+    }
+    this.flashbangCount -= 1;
+    this.audio.playFlashbang();
+    this.breachFlash = 0.72;
+    this.shakeAmp = Math.min(0.11, this.shakeAmp + 0.055);
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const blastCenter = this.playerPos.clone().addScaledVector(fwd, 7.5);
+    blastCenter.y = 0.6;
+    this.spawnSparks(blastCenter, new THREE.Vector3(0, 1, 0), 26);
+
+    let stunned = 0;
+    for (let i = 0; i < this.dummies.length; i++) {
+      const d = this.dummies[i];
+      if (!d.isAlive || d.isSurrendered) continue;
+      if (d.worldPos.distanceTo(blastCenter) <= 13.5 || d.worldPos.distanceTo(this.playerPos) <= 11.5) {
+        d.flashStun(6.5, this.handleDummySpeak);
+        stunned += 1;
+      }
+    }
+    this.setCallout(stunned > 0 ? `Flash out — ${stunned} stunned! Press [E] to arrest.` : 'Flash out — area clear.');
+    if (this.mods.livestream) {
+      this.pushStreamComment(['FLASH OUT!!', 'MY EYES BRO 😭', 'W tactical breach!!']);
+    }
+    this.emitHud();
+  }
+
+  public shoutCompliance(): void {
+    if (this.mode !== 'playing' || this.bagOpen) return;
+    this.audio.playRadioChirp();
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    let arrested = 0;
+    for (let i = 0; i < this.dummies.length; i++) {
+      const d = this.dummies[i];
+      if (!d.isAlive || d.isSurrendered || d.role === 'hostage') continue;
+      const toDummy = d.worldPos.clone().sub(this.playerPos);
+      const dist = toDummy.length();
+      if (dist > 14.5) continue;
+      const inFront = dist < 4.5 || toDummy.normalize().dot(fwd) > 0.35;
+      if (!inFront) continue;
+      if (d.shoutCompliance(this.handleDummySpeak)) {
+        arrested += 1;
+        this.suspectsArrested += 1;
+        if (this.isSwatSession()) {
+          this.swatScore += 200;
+        }
+      }
+    }
+    if (arrested > 0) {
+      this.setCallout(`SWAT! Hands up — ${arrested} suspect${arrested > 1 ? 's' : ''} secured.`);
+    } else {
+      this.setCallout('SWAT! Drop the weapon! (Stun first with [G])');
+    }
+    this.emitHud();
+  }
+
+  private setCallout(msg: string): void {
+    this.lastCallout = msg;
+    this.calloutTimer = 3.2;
+  }
+
+  private isSwatSession(): boolean {
+    return this.gameMode === 'swat' || this.gameMode === 'scenarios';
   }
 
   private clearCurrentMap(): void {
@@ -654,22 +971,42 @@ export class GameEngine {
     this.bulletHoles = [];
     this.droppedMags.forEach((m) => this.scene.remove(m.mesh));
     this.droppedMags = [];
+    this.explosions.forEach((ex) => {
+      this.scene.remove(ex.mesh);
+      this.scene.remove(ex.light);
+      (ex.mesh.material as THREE.Material).dispose();
+    });
+    this.explosions = [];
   }
 
   private getCurrentWeaponId(): WeaponId {
-    return this.loadout[this.activeSlot] ?? this.loadout[0] ?? 'ak47';
+    return this.equippedWeaponId ?? this.loadout[this.activeSlot] ?? this.loadout[0] ?? 'ak47';
   }
 
   public switchSlot(slotIdx: number): void {
     if (slotIdx < 0 || slotIdx >= this.loadout.length) return;
-    if (slotIdx === this.activeSlot && this.viewModel) return;
+    const id = this.loadout[slotIdx];
     this.activeSlot = slotIdx;
+    this.equipWeaponById(id);
+  }
+
+  public equipWeaponById(id: WeaponId): void {
+    if (!WEAPON_MAP[id]) return;
+    this.equippedWeaponId = id;
+    const slotMatch = this.loadout.indexOf(id);
+    if (slotMatch !== -1) this.activeSlot = slotMatch;
+    this.armed = true;
     this.isReloading = false;
     this.reloadTimer = 0;
     this.pumpAnimTimer = 0;
     this.boltCycleTimer = 0;
     this.equipCurrentWeapon();
+    this.viewModelGroup.visible = this.mode === 'playing';
+    this.bagViewModel.visible = false;
     this.audio.playMetalClick(undefined, 0.22, 1100);
+    if (this.mods.livestream) {
+      this.pushStreamComment([`W pull: ${WEAPON_MAP[id].name}!`, `bro grabbed the ${WEAPON_MAP[id].name} 💀`, `LET HIM COOK w/ ${WEAPON_MAP[id].name}`]);
+    }
     this.emitHud();
   }
 
@@ -683,7 +1020,7 @@ export class GameEngine {
     const def = WEAPON_MAP[id];
     if (!this.ammoState.has(id)) {
       const comp = computeWeaponStats(def, att);
-      this.ammoState.set(id, { inMag: comp.effectiveMag, reserve: def.reserveAmmo * 2 });
+      this.ammoState.set(id, { inMag: comp.effectiveMag, reserve: def.reserveAmmo * 3 });
     }
     this.viewModel = buildWeaponModel(id, att);
     this.viewModelGroup.add(this.viewModel.root);
@@ -697,6 +1034,9 @@ export class GameEngine {
     if (this.bagOpen) {
       this.firingHeld = false;
       this.isAds = false;
+      if (this.mods.livestream) {
+        this.pushStreamComment(STREAM_CHAT_BAG);
+      }
       if (document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock?.();
       }
@@ -716,7 +1056,8 @@ export class GameEngine {
     const pos = new THREE.Vector3(this.playerPos.x, 0, this.playerPos.z).addScaledVector(forward, 5.2);
     pos.x = THREE.MathUtils.clamp(pos.x, this.map.bounds.minX + 1.2, this.map.bounds.maxX - 1.2);
     pos.z = THREE.MathUtils.clamp(pos.z, this.map.bounds.minZ + 1.2, this.map.bounds.maxZ - 1.2);
-    const d = new RagdollDummy(this.nextDummyId++, pos, this.yaw + Math.PI, this.dummies.length, personality);
+    const scale = this.mods.bigDummies ? 1.45 : 1;
+    const d = new RagdollDummy(this.nextDummyId++, pos, this.yaw + Math.PI, this.dummies.length, personality, scale);
     this.dummies.push(d);
     this.scene.add(d.group);
     this.emitHud();
@@ -729,12 +1070,30 @@ export class GameEngine {
     this.shells.forEach((s) => this.scene.remove(s.mesh));
     this.shells = [];
     if (this.map) {
+      if (this.isSwatSession()) {
+        if (this.scenarioId) {
+          this.deployScenario(this.scenarioId);
+        } else {
+          this.deploySwat(this.mapId);
+        }
+        return;
+      }
       this.dummies.forEach((d) => d.dispose(this.scene));
       this.dummies = [];
+      const scale = this.mods.bigDummies ? 1.45 : 1;
       this.map.dummySpawns.forEach((sp, i) => {
-        const d = new RagdollDummy(this.nextDummyId++, sp.pos, sp.yaw, i);
+        const d = new RagdollDummy(this.nextDummyId++, sp.pos, sp.yaw, i, undefined, scale);
         this.dummies.push(d);
         this.scene.add(d.group);
+        if (this.mods.swarmMode) {
+          const offset = new THREE.Vector3((Math.random() - 0.5) * 3.8, 0, (Math.random() - 0.5) * 3.8);
+          const extraPos = sp.pos.clone().add(offset);
+          extraPos.x = THREE.MathUtils.clamp(extraPos.x, this.map!.bounds.minX + 1.4, this.map!.bounds.maxX - 1.4);
+          extraPos.z = THREE.MathUtils.clamp(extraPos.z, this.map!.bounds.minZ + 1.4, this.map!.bounds.maxZ - 1.4);
+          const d2 = new RagdollDummy(this.nextDummyId++, extraPos, sp.yaw + (Math.random() - 0.5), i + 3, undefined, scale);
+          this.dummies.push(d2);
+          this.scene.add(d2.group);
+        }
       });
     }
     this.kills = 0;
@@ -744,10 +1103,9 @@ export class GameEngine {
   }
 
   public restockAmmo(): void {
-    this.loadout.forEach((id) => {
-      const def = WEAPON_MAP[id];
-      const comp = computeWeaponStats(def, this.attachmentsMap[id]);
-      this.ammoState.set(id, { inMag: comp.effectiveMag, reserve: def.reserveAmmo * 3 });
+    WEAPONS.forEach((def) => {
+      const comp = computeWeaponStats(def, this.attachmentsMap[def.id]);
+      this.ammoState.set(def.id, { inMag: comp.effectiveMag, reserve: def.reserveAmmo * 3 });
     });
     this.isReloading = false;
     this.audio.playReloadStage('magIn', 'rifle');
@@ -798,6 +1156,11 @@ export class GameEngine {
 
   private tryFire(): void {
     if (this.mode !== 'playing' || this.bagOpen || this.isReloading || this.fireCooldown > 0) return;
+    if (!this.armed) {
+      this.firingHeld = false;
+      this.toggleBag();
+      return;
+    }
     const id = this.getCurrentWeaponId();
     const def = WEAPON_MAP[id];
     const att = this.attachmentsMap[id];
@@ -805,45 +1168,58 @@ export class GameEngine {
     const ammo = this.ammoState.get(id);
     if (!ammo) return;
 
-    if (ammo.inMag <= 0) {
+    if (!this.mods.infiniteAmmo && ammo.inMag <= 0) {
       this.audio.playDryFire();
       this.fireCooldown = 0.25;
       this.startReload();
       return;
     }
 
-    ammo.inMag -= 1;
-    const timeScale = this.isSlowMo ? this.settings.slowMoStrength : 1;
-    this.fireCooldown = 60 / def.fireRate;
-    this.audio.playGunshot(def.category, comp.isSuppressed, def.id, timeScale);
+    if (!this.mods.infiniteAmmo) {
+      ammo.inMag -= 1;
+    }
+    const effectiveSlowMo = this.isSlowMo || this.killSlowMoTimer > 0;
+    const timeScale = effectiveSlowMo ? this.settings.slowMoStrength : 1;
+    const baseCooldown = 60 / def.fireRate;
+    this.fireCooldown = this.mods.rapidFire ? baseCooldown * 0.5 : baseCooldown;
+
+    if (def.id === 'minigun') {
+      this.minigunSpinVel = 26;
+    }
+    if (def.id === 'rpg7') {
+      this.audio.playExplosion(0.55, timeScale);
+    } else {
+      this.audio.playGunshot(def.category, comp.isSuppressed, def.id, timeScale);
+    }
+
     // Notify nearby AI dummies of gunfire (suppressed shots have much shorter hearing range!)
     for (let i = 0; i < this.dummies.length; i++) {
       this.dummies[i].onHearGunshot(this.playerPos, !comp.isSuppressed, this.handleDummySpeak);
     }
 
     // Muzzle flash & recoil kick
-    this.recoilKick = Math.min(0.14, this.recoilKick + (def.category === 'shotgun' ? 0.11 : def.category === 'sniper' ? 0.12 : 0.036));
+    this.recoilKick = Math.min(0.16, this.recoilKick + (def.category === 'shotgun' || def.category === 'heavy' ? 0.11 : def.category === 'sniper' ? 0.12 : 0.036));
     const yawKick = (Math.random() - 0.5) * comp.effectiveRecoilYaw * 2;
     this.pitch = THREE.MathUtils.clamp(this.pitch + comp.effectiveRecoilPitch * (this.isAds ? 0.72 : 1), -1.42, 1.42);
     this.yaw += yawKick * (this.isAds ? 0.65 : 1);
     this.recoilRecoverPitch += comp.effectiveRecoilPitch * 0.45;
-    this.shakeAmp = Math.min(0.06, this.shakeAmp + (def.category === 'shotgun' || def.category === 'sniper' ? 0.035 : 0.012));
+    this.shakeAmp = Math.min(0.08, this.shakeAmp + (def.category === 'shotgun' || def.category === 'sniper' || def.category === 'heavy' ? 0.038 : 0.012));
 
-    if (def.id === 'm870') this.pumpAnimTimer = 0.48;
+    if (def.id === 'm870' || def.id === 'spas12') this.pumpAnimTimer = 0.42;
     if (def.id === 'awp') this.boltCycleTimer = 0.72;
 
     if (this.viewModel && !comp.isSuppressed) {
       this.muzzleFlashMesh.position.copy(this.viewModel.muzzlePoint.position);
       this.muzzleFlashMesh.visible = true;
       this.muzzleFlashMesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-      const s = def.category === 'shotgun' || def.category === 'sniper' ? 1.85 : 1.22;
+      const s = def.category === 'shotgun' || def.category === 'sniper' || def.category === 'heavy' ? 2.0 : 1.22;
       this.muzzleFlashMesh.scale.setScalar(s);
       this.muzzleLight.position.copy(this.viewModel.muzzlePoint.position);
-      this.muzzleLight.intensity = 6.8;
-      this.muzzleFlashTimer = 0.052;
+      this.muzzleLight.intensity = 7.4;
+      this.muzzleFlashTimer = 0.055;
     }
 
-    if (this.settings.shellCasings && this.viewModel) {
+    if (this.settings.shellCasings && this.viewModel && def.id !== 'rpg7') {
       this.spawnShellCasing(this.viewModel.ejectPoint);
     }
 
@@ -862,6 +1238,8 @@ export class GameEngine {
 
     let bestMarker: HudTelemetry['hitMarker'] = 'none';
     const spread = this.isAds ? comp.effectiveAdsSpread : comp.effectiveSpread;
+    const effectiveGore = this.mods.megaGore ? 'extreme' : this.settings.goreLevel;
+    const knockbackMult = this.mods.superKnockback ? 3.5 : 1;
 
     for (let p = 0; p < def.pellets; p++) {
       const ndcX = (Math.random() - 0.5) * spread * 2;
@@ -874,6 +1252,27 @@ export class GameEngine {
       if (hits.length > 0) {
         const hit = hits[0];
         endPoint.copy(hit.point);
+        const isExplosive = Boolean(def.explosive || this.mods.explosiveRounds);
+
+        if (isExplosive) {
+          const radius = def.blastRadius ?? 4.6;
+          const blastMarker = this.triggerExplosion(
+            hit.point,
+            radius,
+            Math.max(120, comp.effectiveDamage * 1.4),
+            def.id === 'rpg7' ? 1.15 : 0.72,
+            effectiveGore,
+            knockbackMult
+          );
+          if (blastMarker === 'headshot' || bestMarker === 'none') {
+            bestMarker = blastMarker;
+          } else if (blastMarker === 'kill') {
+            bestMarker = 'kill';
+          }
+          if (p < 4) this.spawnTracer(muzzleWorld, endPoint);
+          continue;
+        }
+
         const dummy = hit.object.userData?.dummy as RagdollDummy | undefined;
         const steel = hit.object.userData?.steelTarget as BuiltMap['steelTargets'][number] | undefined;
 
@@ -881,16 +1280,17 @@ export class GameEngine {
           const zone = (hit.object.userData.zone as BodyZone) || 'chest';
           const rayDir = this.raycaster.ray.direction.clone();
           const allowDismember =
-            this.settings.dismemberment &&
-            (Math.random() < def.dismemberChance || def.category === 'shotgun' || def.category === 'sniper');
+            this.mods.megaGore ||
+            (this.settings.dismemberment &&
+              (Math.random() < def.dismemberChance || def.category === 'shotgun' || def.category === 'sniper' || def.category === 'heavy'));
           const result = dummy.applyHit(
             zone,
             hit.point,
             rayDir,
             comp.effectiveDamage,
-            def.knockback,
+            def.knockback * knockbackMult,
             allowDismember,
-            this.settings.goreLevel,
+            effectiveGore,
             hit.object as THREE.Mesh,
             this.handleDummySpeak
           );
@@ -898,39 +1298,61 @@ export class GameEngine {
           this.gore?.spawnImpactBlood(
             hit.point,
             rayDir,
-            this.settings.goreLevel,
-            zone === 'head',
+            effectiveGore,
+            zone === 'head' || this.mods.megaGore,
             dummy,
-            result.killed || zone === 'chest'
+            result.killed || zone === 'chest' || this.mods.megaGore
           );
 
           if (result.dismembered && result.detachedMesh && result.detachedPos) {
             this.audio.playBoneCrunch();
-            this.gore?.addGib(result.detachedMesh, result.detachedPos, rayDir, 6.2 + Math.random() * 3.5);
+            this.gore?.addGib(result.detachedMesh, result.detachedPos, rayDir, (6.2 + Math.random() * 3.5) * (this.mods.superKnockback ? 1.7 : 1));
           }
 
-          if (this.settings.bloodDecals && this.settings.goreLevel !== 'off') {
-            // Paint wall/floor blood spatter directly behind hit point along bullet ray
+          if (this.settings.bloodDecals && effectiveGore !== 'off') {
             this.raycaster.set(hit.point, rayDir);
             this.raycaster.far = 4.2;
             const behind = this.raycaster.intersectObjects(worldMeshes, false);
             if (behind.length > 0 && behind[0].face) {
               const normal = behind[0].face.normal.clone().transformDirection(behind[0].object.matrixWorld);
-              this.gore?.spawnWallDecal(behind[0].point, normal, 0.55 + Math.random() * 0.65);
+              this.gore?.spawnWallDecal(behind[0].point, normal, (this.mods.megaGore ? 0.9 : 0.55) + Math.random() * 0.65);
             }
           }
 
-          this.audio.playFleshImpact(zone === 'head', def.category === 'shotgun' || def.category === 'sniper');
+          this.audio.playFleshImpact(zone === 'head', def.category === 'shotgun' || def.category === 'sniper' || def.category === 'heavy');
           this.lastHitZone = zone.toUpperCase();
           if (zone === 'head') {
-            if (result.killed) this.headshots += 1;
+            if (result.killed) {
+              this.headshots += 1;
+              if (this.mods.killSlowMo) this.killSlowMoTimer = 0.62;
+              if (this.mods.livestream) {
+                this.streamViewers += 12 + Math.floor(Math.random() * 24);
+                this.streamLikes += 18 + Math.floor(Math.random() * 32);
+                this.pushStreamComment(STREAM_CHAT_HEADSHOT);
+              }
+            }
             bestMarker = 'headshot';
           } else if (result.killed) {
             bestMarker = bestMarker === 'headshot' ? 'headshot' : 'kill';
+            if (this.mods.livestream) {
+              this.streamViewers += 6 + Math.floor(Math.random() * 14);
+              this.streamLikes += 9 + Math.floor(Math.random() * 16);
+              this.pushStreamComment(STREAM_CHAT_KILL);
+            }
           } else if (bestMarker === 'none') {
             bestMarker = 'hit';
           }
-          if (result.killed) this.kills += 1;
+          if (result.killed) {
+            this.kills += 1;
+            if (this.isSwatSession()) {
+              if (dummy.role === 'hostage') {
+                this.swatScore -= 250;
+                this.setCallout('WARNING: Civilian down! (-250)');
+              } else if (dummy.role === 'criminal') {
+                this.swatScore += zone === 'head' ? 150 : 100;
+              }
+            }
+          }
         } else if (steel) {
           steel.hitTimer = 0.65;
           this.rangeScore += steel.points;
@@ -938,7 +1360,6 @@ export class GameEngine {
           this.spawnSparks(hit.point, hit.face?.normal ?? new THREE.Vector3(0, 1, 0), 10);
           if (bestMarker === 'none') bestMarker = 'steel';
         } else {
-          // Wall / prop impact
           this.audio.playWallImpact();
           const n = hit.face?.normal
             ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
@@ -958,10 +1379,102 @@ export class GameEngine {
       this.hitMarkerTimer = 0.16;
     }
 
-    if (ammo.inMag === 0 && ammo.reserve > 0 && !def.automatic) {
-      // slight pause before auto reload
-    }
     this.emitHud();
+  }
+
+  private triggerExplosion(
+    center: THREE.Vector3,
+    radius: number,
+    damage: number,
+    visualScale: number,
+    goreLevel: GameSettings['goreLevel'],
+    knockbackMult: number
+  ): HudTelemetry['hitMarker'] {
+    const timeScale = this.isSlowMo || this.killSlowMoTimer > 0 ? this.settings.slowMoStrength : 1;
+    this.audio.playExplosion(visualScale, timeScale);
+    this.shakeAmp = Math.min(0.11, this.shakeAmp + 0.055 * visualScale);
+
+    // Expanding glowing fireball sphere + point light flash
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#ff922b',
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.explosionGeo, mat);
+    mesh.position.copy(center);
+    mesh.scale.setScalar(0.35);
+    this.scene.add(mesh);
+
+    const light = new THREE.PointLight(0xff7b00, 14 * visualScale, radius * 4.5);
+    light.position.copy(center).add(new THREE.Vector3(0, 0.5, 0));
+    this.scene.add(light);
+
+    this.explosions.push({
+      mesh,
+      light,
+      age: 0,
+      maxAge: 0.42,
+      maxScale: radius * 0.95,
+    });
+
+    this.spawnSparks(center, new THREE.Vector3(0, 1, 0), 22);
+
+    let killedAny = false;
+    let hitAny = false;
+    for (let i = 0; i < this.dummies.length; i++) {
+      const d = this.dummies[i];
+      const chestPos = d.worldPos.clone().add(new THREE.Vector3(0, 1.0, 0));
+      const dist = chestPos.distanceTo(center);
+      if (dist > radius * 1.45) continue;
+      hitAny = true;
+      const falloff = Math.max(0.22, 1 - dist / (radius * 1.6));
+      const blastDir = chestPos.sub(center).normalize();
+      blastDir.y = Math.max(0.38, blastDir.y + 0.45);
+      blastDir.normalize();
+      const hitMesh = d.hitMeshes[0] as THREE.Mesh | undefined;
+      if (!hitMesh) continue;
+      const res = d.applyHit(
+        'chest',
+        d.worldPos.clone().add(new THREE.Vector3(0, 1.0, 0)),
+        blastDir,
+        damage * falloff,
+        24 * falloff * knockbackMult,
+        this.settings.dismemberment || this.mods.megaGore,
+        goreLevel,
+        hitMesh,
+        this.handleDummySpeak
+      );
+      this.gore?.spawnImpactBlood(d.worldPos.clone().add(new THREE.Vector3(0, 1.0, 0)), blastDir, goreLevel, true, d, true);
+      if (res.dismembered && res.detachedMesh && res.detachedPos) {
+        this.audio.playBoneCrunch();
+        this.gore?.addGib(res.detachedMesh, res.detachedPos, blastDir, 10 + Math.random() * 5);
+      }
+      if (res.killed) {
+        this.kills += 1;
+        killedAny = true;
+        if (this.isSwatSession()) {
+          if (d.role === 'hostage') {
+            this.swatScore -= 250;
+            this.setCallout('WARNING: Civilian down! (-250)');
+          } else if (d.role === 'criminal') {
+            this.swatScore += 100;
+          }
+        }
+      }
+    }
+
+    if (killedAny && this.mods.killSlowMo) {
+      this.killSlowMoTimer = 0.65;
+    }
+    if (this.mods.livestream && (visualScale >= 1 || killedAny)) {
+      this.streamViewers += 18 + Math.floor(Math.random() * 35);
+      this.streamLikes += 24 + Math.floor(Math.random() * 48);
+      this.pushStreamComment(STREAM_CHAT_EXPLOSION);
+    }
+
+    return killedAny ? 'kill' : hitAny ? 'hit' : 'none';
   }
 
   private spawnShellCasing(ejectPoint: THREE.Object3D): void {
@@ -1109,8 +1622,25 @@ export class GameEngine {
   }
 
   private updateGameplay(rawDt: number): void {
-    const timeScale = this.isSlowMo ? this.settings.slowMoStrength : 1;
+    if (this.killSlowMoTimer > 0) {
+      this.killSlowMoTimer = Math.max(0, this.killSlowMoTimer - rawDt);
+    }
+    const effectiveSlowMo = this.isSlowMo || this.killSlowMoTimer > 0;
+    const timeScale = effectiveSlowMo ? this.settings.slowMoStrength : 1;
     const simDt = rawDt * timeScale;
+    const gravityScale = this.mods.lowGravity ? 0.28 : 1;
+
+    // Live Stream ticker
+    if (this.mods.livestream && !this.bagOpen) {
+      this.streamElapsed += rawDt;
+      this.streamCommentTimer -= rawDt;
+      if (this.streamCommentTimer <= 0) {
+        this.streamCommentTimer = 2.6 + Math.random() * 2.2;
+        this.streamViewers = Math.max(18, this.streamViewers + Math.floor((Math.random() - 0.35) * 9));
+        if (Math.random() < 0.65) this.streamLikes += Math.floor(1 + Math.random() * 5);
+        this.pushStreamComment(STREAM_CHAT_IDLE);
+      }
+    }
 
     // Apply touch look deltas
     if (this.touchLookDelta.x !== 0 || this.touchLookDelta.y !== 0) {
@@ -1164,7 +1694,7 @@ export class GameEngine {
       // Gravity & jump
       const targetEyeY = this.isCrouching ? 1.1 : 1.65;
       if (!this.isGrounded) {
-        this.playerVelY -= 16.5 * rawDt;
+        this.playerVelY -= 16.5 * gravityScale * rawDt;
         this.playerPos.y += this.playerVelY * rawDt;
         if (this.playerPos.y <= targetEyeY) {
           this.playerPos.y = targetEyeY;
@@ -1200,7 +1730,7 @@ export class GameEngine {
     const comp = computeWeaponStats(def, att);
 
     if (this.fireCooldown > 0) this.fireCooldown -= rawDt;
-    if (this.firingHeld && def.automatic && !this.bagOpen && !this.isReloading && this.fireCooldown <= 0) {
+    if (this.armed && this.firingHeld && def.automatic && !this.bagOpen && !this.isReloading && this.fireCooldown <= 0) {
       this.tryFire();
     }
 
@@ -1265,8 +1795,27 @@ export class GameEngine {
       this.camera.updateProjectionMatrix();
     }
 
+    // Show closed Tactical Bag bob when unarmed; hide gun viewmodel
+    this.viewModelGroup.visible = this.armed;
+    this.bagViewModel.visible = !this.armed;
+    if (!this.armed) {
+      const bobX = Math.cos(this.bobTimer) * 0.014;
+      const bobY = Math.abs(Math.sin(this.bobTimer)) * 0.018;
+      this.bagViewModel.position.set(0.22 + bobX, -0.28 - bobY, -0.52);
+      this.laserLine.visible = false;
+      this.laserDot.visible = false;
+    }
+
+    // Minigun rotary barrel spin
+    if (this.minigunSpinVel > 0.05) {
+      this.minigunSpinVel = THREE.MathUtils.damp(this.minigunSpinVel, this.firingHeld && def.id === 'minigun' ? 26 : 0, 5, rawDt);
+      if (this.viewModel && def.id === 'minigun') {
+        this.viewModel.boltGroup.rotation.z += this.minigunSpinVel * rawDt;
+      }
+    }
+
     this.recoilKick = THREE.MathUtils.damp(this.recoilKick, 0, 14, rawDt);
-    if (this.viewModel) {
+    if (this.armed && this.viewModel) {
       const hipPos = { x: 0.24, y: -0.22, z: -0.36 };
       const adsPos = {
         x: 0,
@@ -1309,9 +1858,11 @@ export class GameEngine {
       } else {
         this.viewModel.magGroup.visible = true;
         this.viewModel.magGroup.position.y = -0.055;
-        this.viewModel.boltGroup.position.z = this.boltCycleTimer > 0
-          ? Math.sin((1 - this.boltCycleTimer / 0.72) * Math.PI) * 0.09
-          : this.recoilKick * 0.65;
+        if (def.id !== 'minigun') {
+          this.viewModel.boltGroup.position.z = this.boltCycleTimer > 0
+            ? Math.sin((1 - this.boltCycleTimer / 0.72) * Math.PI) * 0.09
+            : this.recoilKick * 0.65;
+        }
       }
       if (this.viewModel.pumpGroup) {
         const pPhase = this.pumpAnimTimer > 0 ? Math.sin((1 - this.pumpAnimTimer / 0.48) * Math.PI) : 0;
@@ -1378,6 +1929,25 @@ export class GameEngine {
     if (this.playerHurtFlash > 0) {
       this.playerHurtFlash = Math.max(0, this.playerHurtFlash - rawDt * 1.9);
     }
+    if (this.breachFlash > 0) {
+      this.breachFlash = Math.max(0, this.breachFlash - rawDt * 1.4);
+    }
+    if (this.calloutTimer > 0) {
+      this.calloutTimer = Math.max(0, this.calloutTimer - rawDt);
+      if (this.calloutTimer === 0) this.lastCallout = '';
+    }
+    if (this.isSwatSession() && this.missionStatus === 'active' && !this.bagOpen) {
+      this.missionElapsed += rawDt;
+      const rem = this.dummies.filter((d) => d.role === 'criminal' && d.isAlive && !d.isSurrendered).length;
+      if (rem === 0 && this.criminalsTotal > 0) {
+        this.missionStatus = 'victory';
+        this.audio.playRadioChirp();
+        this.setCallout('All threats secured. Area is clear.');
+        if (document.pointerLockElement === this.renderer.domElement) {
+          document.exitPointerLock?.();
+        }
+      }
+    }
     if (this.playerRegenDelay > 0) {
       this.playerRegenDelay = Math.max(0, this.playerRegenDelay - rawDt);
     } else if (this.playerHp < this.playerMaxHp) {
@@ -1415,17 +1985,18 @@ export class GameEngine {
       onDummySpeak: this.handleDummySpeak,
       onDummyAttackPlayer: this.handleDummyAttackPlayer,
     };
+    const effectiveGore = this.mods.megaGore ? 'extreme' : this.settings.goreLevel;
     for (let i = 0; i < this.dummies.length; i++) {
       this.dummies[i].updateAI(simDt, aiCtx);
-      this.dummies[i].step(simDt, colliders, 0);
+      this.dummies[i].step(simDt, colliders, 0, gravityScale);
     }
-    this.gore?.update(simDt, this.settings.bloodDecals, this.dummies, this.settings.goreLevel);
+    this.gore?.update(simDt, this.settings.bloodDecals, this.dummies, effectiveGore, gravityScale);
 
     // Update shell casings
     for (let i = this.shells.length - 1; i >= 0; i--) {
       const s = this.shells[i];
       s.life -= simDt;
-      s.vel.y -= 14 * simDt;
+      s.vel.y -= 14 * gravityScale * simDt;
       s.mesh.position.addScaledVector(s.vel, simDt);
       s.mesh.rotation.x += s.angVel.x * simDt;
       s.mesh.rotation.y += s.angVel.y * simDt;
@@ -1450,7 +2021,7 @@ export class GameEngine {
     for (let i = this.droppedMags.length - 1; i >= 0; i--) {
       const m = this.droppedMags[i];
       m.life -= simDt;
-      m.vel.y -= 16 * simDt;
+      m.vel.y -= 16 * gravityScale * simDt;
       m.mesh.position.addScaledVector(m.vel, simDt);
       m.mesh.rotation.x += m.angVel.x * simDt;
       m.mesh.rotation.z += m.angVel.z * simDt;
@@ -1484,7 +2055,7 @@ export class GameEngine {
     for (let i = this.sparks.length - 1; i >= 0; i--) {
       const sp = this.sparks[i];
       sp.life -= simDt;
-      sp.vel.y -= 14 * simDt;
+      sp.vel.y -= 14 * gravityScale * simDt;
       sp.pos.addScaledVector(sp.vel, simDt);
       if (sp.life <= 0) {
         this.sparks.splice(i, 1);
@@ -1496,6 +2067,25 @@ export class GameEngine {
     }
     this.sparkMesh.count = spCount;
     this.sparkMesh.instanceMatrix.needsUpdate = true;
+
+    // Update expanding explosion fireballs
+    for (let i = this.explosions.length - 1; i >= 0; i--) {
+      const ex = this.explosions[i];
+      ex.age += rawDt;
+      const t = Math.min(1, ex.age / ex.maxAge);
+      const scale = 0.4 + t * ex.maxScale;
+      ex.mesh.scale.setScalar(scale);
+      const mat = ex.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.max(0, 1 - t * t);
+      mat.color.setHex(t < 0.35 ? 0xffd166 : t < 0.7 ? 0xf97316 : 0x7c2d12);
+      ex.light.intensity = Math.max(0, (1 - t) * 16);
+      if (ex.age >= ex.maxAge) {
+        this.scene.remove(ex.mesh);
+        this.scene.remove(ex.light);
+        mat.dispose();
+        this.explosions.splice(i, 1);
+      }
+    }
 
     // Periodic throttled HUD sync (~20Hz)
     this.hudThrottle += rawDt;
@@ -1530,24 +2120,20 @@ export class GameEngine {
     dummy: RagdollDummy,
     damage: number,
     isRanged: boolean,
-    muzzlePos: THREE.Vector3
+    _muzzlePos: THREE.Vector3
   ): void => {
+    // Far-away dummy gunfire damage is completely removed!
+    if (isRanged) return;
+    if (this.mods.godMode) return;
     if (this.mode !== 'playing' || this.bagOpen) return;
     const dist = dummy.worldPos.distanceTo(this.playerPos);
-    if (isRanged) {
-      const atten = Math.max(0.18, 1 - dist / 40);
-      this.audio.playGunshot('pistol', false, 'glock18', this.isSlowMo ? this.settings.slowMoStrength : 1, atten);
-      const target = this.playerPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.9));
-      this.spawnTracer(muzzlePos, target);
-      if (Math.random() > 0.62) return; // realistic enemy miss chance
-    }
+    if (dist > 2.2) return;
     this.playerHp = Math.max(0, this.playerHp - damage);
     this.playerHurtFlash = 0.85;
     this.playerRegenDelay = 4.2;
     this.shakeAmp = Math.min(0.08, this.shakeAmp + 0.032);
     this.audio.playPlayerHurt();
     if (this.playerHp <= 0) {
-      // Tactical respawn recovery so sandbox flow never soft-locks
       this.playerHp = this.playerMaxHp;
       if (this.map) {
         this.playerPos.set(this.map.playerSpawn.x, 1.65, this.map.playerSpawn.z);
@@ -1598,7 +2184,11 @@ export class GameEngine {
     const comp = computeWeaponStats(def, att);
     const ammo = this.ammoState.get(id) ?? { inMag: comp.effectiveMag, reserve: def.reserveAmmo };
     const alive = this.dummies.filter((d) => d.isAlive).length;
+    const activeModsCount = Object.values(this.mods).filter(Boolean).length;
+    const criminalsRemaining = this.dummies.filter((d) => d.role === 'criminal' && d.isAlive && !d.isSurrendered).length;
+    const hostagesSafe = this.dummies.filter((d) => d.role === 'hostage' && d.isAlive).length;
     this.callbacks.onHudUpdate({
+      armed: this.armed,
       weaponId: id,
       weaponName: def.name,
       caliber: def.caliber,
@@ -1608,7 +2198,7 @@ export class GameEngine {
       isReloading: this.isReloading,
       reloadProgress: this.isReloading ? Math.min(1, this.reloadTimer / this.reloadDuration) : 0,
       isAds: this.isAds,
-      isSlowMo: this.isSlowMo,
+      isSlowMo: this.isSlowMo || this.killSlowMoTimer > 0,
       isLocked: this.pointerLocked,
       hitMarker: this.hitMarker,
       dummyAlive: alive,
@@ -1623,13 +2213,35 @@ export class GameEngine {
       laserOn: comp.hasLaser,
       suppressed: comp.isSuppressed,
       lastHitZone: this.lastHitZone,
-      fireHint: this.pointerLocked ? '' : 'Click viewport to lock aim or drag to look',
+      fireHint: this.pointerLocked ? '' : this.armed ? 'Click viewport to lock aim or drag to look' : 'Press [B] or tap Bag to pull out a weapon',
       gameMode: this.gameMode,
       dummyBehavior: this.settings.dummyBehavior,
       playerHp: Math.round(this.playerHp),
       playerMaxHp: this.playerMaxHp,
       playerHurtFlash: this.playerHurtFlash,
       speechBubbles: this.collectSpeechBubbles(),
+      activeModsCount,
+      nightVisionActive: this.mods.nightVision,
+      livestreamActive: this.mods.livestream,
+      streamViewers: this.streamViewers,
+      streamLikes: this.streamLikes,
+      streamElapsed: this.streamElapsed,
+      streamComments: [...this.streamComments],
+      isSwatMode: this.isSwatSession(),
+      scenarioId: this.scenarioId,
+      scenarioTitle: this.scenarioTitle,
+      scenarioObjective: this.scenarioObjective,
+      criminalsRemaining,
+      criminalsTotal: this.criminalsTotal,
+      suspectsArrested: this.suspectsArrested,
+      hostagesSafe,
+      hostagesTotal: this.hostagesTotal,
+      missionStatus: this.missionStatus,
+      missionElapsed: this.missionElapsed,
+      swatScore: this.swatScore,
+      flashbangCount: this.flashbangCount,
+      breachFlash: this.breachFlash,
+      lastCallout: this.lastCallout,
     });
   }
 

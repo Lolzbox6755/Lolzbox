@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createBloodPoolTexture, createBloodSplatTexture } from './textures';
-import type { DummyBehaviorMode, GoreLevel } from './types';
+import type { DummyBehaviorMode, DummyRole, GoreLevel } from './types';
 
 export interface AABBCollider {
   minX: number;
@@ -13,7 +13,7 @@ export interface AABBCollider {
 
 export type BodyZone = 'head' | 'chest' | 'stomach' | 'armL' | 'armR' | 'legL' | 'legR';
 export type DummyPersonality = 'calm' | 'coward' | 'fighter';
-export type DummyAIState = 'idle' | 'walk' | 'flee' | 'fight' | 'alert';
+export type DummyAIState = 'idle' | 'walk' | 'flee' | 'fight' | 'alert' | 'stunned' | 'surrendered';
 
 interface VerletNode {
   pos: THREE.Vector3;
@@ -102,6 +102,19 @@ const DUMMY_OUTFITS = [
   { shirt: '#2b4f78', pants: '#1f232a', head: '#e0bc9d', hair: '#6a4b2a' },
   { shirt: '#a9916d', pants: '#343840', head: '#b88662', hair: '#141416' },
   { shirt: '#5b3a66', pants: '#272933', head: '#e5c5a8', hair: '#4a3121' },
+];
+
+const CRIMINAL_OUTFITS = [
+  { shirt: '#1e2024', pants: '#16181c', head: '#202226', hair: '#14161a' }, // black ski-mask gunman
+  { shirt: '#4f1d1d', pants: '#1c1e24', head: '#1e2024', hair: '#14161a' }, // burgundy robber
+  { shirt: '#2a2e34', pants: '#1d2128', head: '#23252a', hair: '#16181d' }, // dark charcoal hoodie
+  { shirt: '#3c3024', pants: '#1f1d1a', head: '#1c1e22', hair: '#111214' }, // brown heavy thug
+];
+
+const HOSTAGE_OUTFITS = [
+  { shirt: '#c9d1d9', pants: '#30363d', head: '#e2be9e', hair: '#3d2a1d' },
+  { shirt: '#3b82f6', pants: '#2c3440', head: '#d6a984', hair: '#1a1a1d' },
+  { shirt: '#d97706', pants: '#3a3f4a', head: '#c69978', hair: '#2a1d15' },
 ];
 
 const LINES_CALM = [
@@ -222,14 +235,21 @@ export class RagdollDummy {
   private sidearmGroup: THREE.Group | null = null;
   private outfitIdx: number;
 
+  public role: DummyRole = 'default';
+  public isSurrendered = false;
+  public stunTimer = 0;
+
   constructor(
     id: number,
     pos: THREE.Vector3,
     yaw = 0,
     outfitIdx = 0,
-    personality?: DummyPersonality
+    personality?: DummyPersonality,
+    scale = 1,
+    role: DummyRole = 'default'
   ) {
     this.id = id;
+    this.role = role;
     this.spawnPos = pos.clone();
     this.worldPos.copy(pos);
     this.facingYaw = yaw;
@@ -238,14 +258,26 @@ export class RagdollDummy {
 
     if (personality) {
       this.personality = personality;
+    } else if (role === 'criminal') {
+      this.personality = 'fighter';
+    } else if (role === 'hostage') {
+      this.personality = 'coward';
+      this.isSurrendered = true;
+      this.aiState = 'surrendered';
     } else {
       const roll = Math.random();
       this.personality = roll < 0.34 ? 'fighter' : roll < 0.68 ? 'coward' : 'calm';
     }
-    this.hasSidearm = this.personality === 'fighter' && Math.random() < 0.68;
+    // Disabled ranged firearms completely — dummies can NEVER damage player from far away!
+    this.hasSidearm = false;
     this.wanderTarget.copy(pos);
+    if (scale !== 1) {
+      this.group.scale.setScalar(scale);
+    }
 
-    const outfit = DUMMY_OUTFITS[outfitIdx % DUMMY_OUTFITS.length];
+    const outfitPool =
+      role === 'criminal' ? CRIMINAL_OUTFITS : role === 'hostage' ? HOSTAGE_OUTFITS : DUMMY_OUTFITS;
+    const outfit = outfitPool[outfitIdx % outfitPool.length];
     this.baseShirtColor = new THREE.Color(outfit.shirt);
     this.baseSkinColor = new THREE.Color(outfit.head);
 
@@ -405,6 +437,22 @@ export class RagdollDummy {
     const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.055, 0.04), new THREE.MeshStandardMaterial({ color: '#b5bcc4', metalness: 0.85, roughness: 0.25 }));
     buckle.position.set(0, -0.2, 0.13);
     torsoMesh.add(buckle);
+
+    // Distinct tactical vest & red armband marker for SWAT Criminal suspects
+    if (this.role === 'criminal') {
+      const crimVest = new THREE.Mesh(
+        new THREE.BoxGeometry(0.35, 0.31, 0.29),
+        new THREE.MeshStandardMaterial({ color: '#14161b', roughness: 0.6, metalness: 0.25 })
+      );
+      crimVest.position.set(0, 0.03, 0);
+      torsoMesh.add(crimVest);
+      const band = new THREE.Mesh(
+        new THREE.BoxGeometry(0.39, 0.045, 0.31),
+        new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.55, metalness: 0.08 })
+      );
+      band.position.set(0, 0.14, 0);
+      torsoMesh.add(band);
+    }
 
     // SOLID CONNECTED NECK bridging chest top directly into skull base!
     this.createSegment(
@@ -579,6 +627,30 @@ export class RagdollDummy {
     }
   }
 
+  public flashStun(duration: number, onSpeak?: (d: RagdollDummy, text: string, mood: 'calm' | 'panic' | 'hostile' | 'pain') => void): void {
+    if (!this.isAlive || this.isRagdoll || this.isSurrendered) return;
+    this.stunTimer = Math.max(this.stunTimer, duration);
+    this.aiState = 'stunned';
+    this.say('I cant see! My eyes!', 'panic', 3.0, onSpeak);
+  }
+
+  public shoutCompliance(onSpeak?: (d: RagdollDummy, text: string, mood: 'calm' | 'panic' | 'hostile' | 'pain') => void): boolean {
+    if (!this.isAlive || this.isRagdoll) return false;
+    if (this.isSurrendered) return false;
+    // Hostages always comply; stunned criminals always comply; un-stunned criminals comply 58% of the time!
+    const complyChance = this.role === 'hostage' ? 1.0 : this.stunTimer > 0 ? 0.96 : this.role === 'criminal' ? 0.56 : 0.72;
+    if (Math.random() < complyChance) {
+      this.isSurrendered = true;
+      this.aiState = 'surrendered';
+      this.stunTimer = 0;
+      this.say(this.role === 'criminal' ? 'Okay! Dont shoot, hands up!' : 'Thank god, SWAT!', 'panic', 3.2, onSpeak);
+      return true;
+    }
+    this.aiState = 'fight';
+    this.say('Screw the cops!', 'hostile', 2.4, onSpeak);
+    return false;
+  }
+
   public updateAI(dt: number, ctx: AIContext): void {
     if (this.speechTimer > 0) this.speechTimer = Math.max(0, this.speechTimer - dt);
     if (this.speechCooldown > 0) this.speechCooldown = Math.max(0, this.speechCooldown - dt);
@@ -587,6 +659,20 @@ export class RagdollDummy {
 
     if (!this.isAlive || this.isRagdoll) {
       if (this.sidearmGroup) this.sidearmGroup.visible = false;
+      return;
+    }
+
+    if (this.isSurrendered) {
+      this.walkPhase += dt * 1.4;
+      this.applyStandingPose(0, false);
+      return;
+    }
+
+    if (this.stunTimer > 0) {
+      this.stunTimer = Math.max(0, this.stunTimer - dt);
+      this.walkPhase += dt * 3.0;
+      this.applyStandingPose(0, false);
+      if (this.stunTimer <= 0) this.aiState = 'alert';
       return;
     }
 
@@ -710,30 +796,20 @@ export class RagdollDummy {
       }
     } else if (this.aiState === 'fight') {
       this.facingYaw = angleToPlayer;
-      const desiredRange = this.hasSidearm ? 9.5 : 1.75;
+      const desiredRange = 1.65;
       if (distToPlayer > desiredRange) {
         moveX = toPlayerX / Math.max(0.1, distToPlayer);
         moveZ = toPlayerZ / Math.max(0.1, distToPlayer);
-        speed = this.hasSidearm ? 3.2 : 4.1;
-        isRunning = speed > 3.5;
-      } else if (this.hasSidearm && distToPlayer < 5.5) {
-        moveX = -toPlayerX / Math.max(0.1, distToPlayer);
-        moveZ = -toPlayerZ / Math.max(0.1, distToPlayer);
-        speed = 2.0;
+        speed = 3.9;
+        isRunning = true;
       }
 
-      // Attack player!
-      if (this.attackCooldown <= 0 && distToPlayer < (this.hasSidearm ? 24 : 2.3)) {
-        if (this.hasSidearm) {
-          this.attackCooldown = 0.85 + Math.random() * 0.65;
-          const muzzle = this.nodes[NODE_HAND_R].pos.clone().add(new THREE.Vector3(0, 0.25, 0));
-          ctx.onDummyAttackPlayer(this, 8, true, muzzle);
-        } else {
-          this.attackCooldown = 0.95;
-          ctx.onDummyAttackPlayer(this, 12, false, this.nodes[NODE_HAND_R].pos);
-          if (this.speechCooldown <= 0) {
-            this.say('Take that!', 'hostile', 1.4, ctx.onDummySpeak);
-          }
+      // Close-quarters melee ONLY (must be right next to player, never far away)
+      if (this.attackCooldown <= 0 && distToPlayer < 1.85) {
+        this.attackCooldown = 1.15;
+        ctx.onDummyAttackPlayer(this, 8, false, this.nodes[NODE_HAND_R].pos);
+        if (this.speechCooldown <= 0) {
+          this.say('Back off!', 'hostile', 1.4, ctx.onDummySpeak);
         }
       }
     }
@@ -783,6 +859,45 @@ export class RagdollDummy {
       this.nodes[idx].pos.copy(p);
       this.nodes[idx].old.copy(p);
     };
+
+    // Kneeling / Hands-Up Surrender Pose (SWAT Arrest!)
+    if (this.isSurrendered) {
+      setNode(NODE_PELVIS, 0, 0.56, 0);
+      setNode(NODE_SPINE, 0, 0.94, 0.04);
+      setNode(NODE_NECK, 0, 1.1, 0.05);
+      setNode(NODE_HEAD, 0, 1.25, 0.06);
+      setNode(NODE_SHOULDER_L, -0.23, 0.98, 0.02);
+      setNode(NODE_SHOULDER_R, 0.23, 0.98, 0.02);
+      setNode(NODE_ELBOW_L, -0.34, 1.18, 0.06);
+      setNode(NODE_HAND_L, -0.11, 1.32, -0.02);
+      setNode(NODE_ELBOW_R, 0.34, 1.18, 0.06);
+      setNode(NODE_HAND_R, 0.11, 1.32, -0.02);
+      setNode(NODE_KNEE_L, -0.13, 0.12, 0.14);
+      setNode(NODE_FOOT_L, -0.13, 0.08, -0.24);
+      setNode(NODE_KNEE_R, 0.13, 0.12, 0.14);
+      setNode(NODE_FOOT_R, 0.13, 0.08, -0.24);
+      return;
+    }
+
+    // Flashbang Stun Pose (shielding eyes)
+    if (this.stunTimer > 0) {
+      const sway = Math.sin(this.walkPhase) * 0.04;
+      setNode(NODE_PELVIS, sway, 0.9, 0);
+      setNode(NODE_SPINE, sway, 1.26, -0.06);
+      setNode(NODE_NECK, sway, 1.42, -0.08);
+      setNode(NODE_HEAD, sway, 1.56, -0.09);
+      setNode(NODE_SHOULDER_L, -0.24 + sway, 1.3, -0.05);
+      setNode(NODE_SHOULDER_R, 0.24 + sway, 1.3, -0.05);
+      setNode(NODE_ELBOW_L, -0.28 + sway, 1.42, 0.18);
+      setNode(NODE_HAND_L, -0.06 + sway, 1.56, 0.14);
+      setNode(NODE_ELBOW_R, 0.28 + sway, 1.42, 0.18);
+      setNode(NODE_HAND_R, 0.06 + sway, 1.56, 0.14);
+      setNode(NODE_KNEE_L, -0.12, 0.5, 0.04);
+      setNode(NODE_FOOT_L, -0.12, 0.08, 0.04);
+      setNode(NODE_KNEE_R, 0.12, 0.5, 0.04);
+      setNode(NODE_FOOT_R, 0.12, 0.08, 0.04);
+      return;
+    }
 
     setNode(NODE_PELVIS, 0, 0.94 + bob, 0);
     setNode(NODE_SPINE, 0, 1.32 + bob, combatAim ? 0.03 : 0);
@@ -1018,7 +1133,7 @@ export class RagdollDummy {
     n.old.addScaledVector(impulse, -1 / Math.max(0.4, n.mass));
   }
 
-  public step(dt: number, colliders: AABBCollider[], floorY = 0): void {
+  public step(dt: number, colliders: AABBCollider[], floorY = 0, gravityScale = 1): void {
     if (this.hitFlash > 0) {
       this.hitFlash -= dt;
       this.limbMatShirt.emissive.setHex(this.hitFlash > 0 ? 0x520608 : 0x000000);
@@ -1040,8 +1155,8 @@ export class RagdollDummy {
       }
     }
 
-    const gravity = -20.5 * dt * dt;
-    const drag = 0.985;
+    const gravity = -20.5 * gravityScale * dt * dt;
+    const drag = gravityScale < 0.5 ? 0.992 : 0.985;
 
     for (let i = 0; i < this.nodes.length; i++) {
       const n = this.nodes[i];
@@ -1374,7 +1489,7 @@ export class GoreSystem {
     this.decals.push(m);
   }
 
-  public update(dt: number, decalsEnabled: boolean, dummies: RagdollDummy[], goreLevel: GoreLevel): void {
+  public update(dt: number, decalsEnabled: boolean, dummies: RagdollDummy[], goreLevel: GoreLevel, gravityScale = 1): void {
     if (goreLevel !== 'off') {
       const nowSec = performance.now() * 0.008;
       for (let i = 0; i < dummies.length; i++) {
@@ -1382,7 +1497,7 @@ export class GoreSystem {
         // Rhythmic arterial spurt arcing from severed stumps / wounds!
         if (d.spurtTimer > 0) {
           const pulse = Math.sin(nowSec + d.id * 1.7) > 0.15;
-          if (pulse && Math.random() < (goreLevel === 'extreme' ? 0.7 : 0.42)) {
+          if (pulse && Math.random() < (goreLevel === 'extreme' ? 0.72 : 0.44)) {
             const p = d.nodes[d.spurtNodeIdx].pos;
             if (this.bloodDrops.length < this.maxDrops) {
               this.bloodDrops.push({
@@ -1415,7 +1530,7 @@ export class GoreSystem {
     for (let i = this.bloodDrops.length - 1; i >= 0; i--) {
       const b = this.bloodDrops[i];
       b.life -= dt;
-      b.vel.y -= 17.5 * dt;
+      b.vel.y -= 17.5 * gravityScale * dt;
       b.vel.multiplyScalar(1 - Math.min(0.4, dt * (b.isMist ? 2.4 : 0.28)));
       b.pos.addScaledVector(b.vel, dt);
 

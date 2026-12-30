@@ -2,12 +2,17 @@ import { useState } from 'react';
 import { ArrowLeft, Camera, RotateCcw } from 'lucide-react';
 import {
   BACKPACK_OPTIONS,
+  BODY_BUILD_OPTIONS,
   BODYCAM_MOUNTS,
+  CAMO_OPTIONS,
   DEFAULT_CHARACTER,
   FACE_OPTIONS,
   GLOVE_OPTIONS,
   HEADSET_OPTIONS,
   HELMET_OPTIONS,
+  LENS_TINT_OPTIONS,
+  OPERATOR_PRESETS,
+  PATCH_OPTIONS,
   SKIN_SWATCHES,
   TACTICAL_SWATCHES,
   VEST_OPTIONS,
@@ -20,7 +25,7 @@ interface Props {
   onBack: () => void;
 }
 
-type Tab = 'gear' | 'bodycam' | 'colors';
+type Tab = 'gear' | 'details' | 'bodycam' | 'colors';
 
 function ColorPickerRow({
   label,
@@ -34,20 +39,20 @@ function ColorPickerRow({
   onPick: (hex: string) => void;
 }) {
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-[#d1d5db]">{label}</span>
-        <label className="flex items-center gap-2 text-xs text-[#9ca3af] cursor-pointer">
+        <span className="text-xs font-medium uppercase tracking-wider text-[#b8c0ca]">{label}</span>
+        <label className="flex items-center gap-2 text-[11px] text-[#8d95a0] cursor-pointer">
           <span className="font-mono-num uppercase">{value}</span>
           <input
             type="color"
             value={value}
             onChange={(e) => onPick(e.target.value)}
-            className="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer"
+            className="w-5 h-5 rounded-[2px] border border-white/15 bg-transparent cursor-pointer"
           />
         </label>
       </div>
-      <div className="grid grid-cols-6 gap-2">
+      <div className="grid grid-cols-6 gap-1.5">
         {swatches.map((sw) => {
           const active = value.toLowerCase() === sw.hex.toLowerCase();
           return (
@@ -55,8 +60,8 @@ function ColorPickerRow({
               key={sw.hex}
               title={sw.name}
               onClick={() => onPick(sw.hex)}
-              className={`h-8 rounded transition-transform ${
-                active ? 'ring-2 ring-[#e85d04] ring-offset-2 ring-offset-[#12151b] scale-105' : 'ring-1 ring-white/10 hover:scale-105'
+              className={`h-7 rounded-[2px] border transition-colors ${
+                active ? 'border-[#d96b27] ring-1 ring-[#d96b27]' : 'border-white/12 hover:border-white/40'
               }`}
               style={{ backgroundColor: sw.hex }}
             />
@@ -71,27 +76,29 @@ function OptionGrid<T extends string>({
   label,
   value,
   options,
+  cols = 2,
   onSelect,
 }: {
   label: string;
   value: T;
   options: { id: T; label: string }[];
+  cols?: 2 | 3;
   onSelect: (id: T) => void;
 }) {
   return (
-    <div className="space-y-2">
-      <div className="text-xs font-semibold tracking-wider text-[#9ca3af]">{label}</div>
-      <div className="grid grid-cols-2 gap-2">
+    <div className="space-y-1.5">
+      <div className="text-[10px] font-mono-num uppercase tracking-widest text-[#8d95a0]">{label}</div>
+      <div className={`grid ${cols === 3 ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5`}>
         {options.map((opt) => {
           const active = opt.id === value;
           return (
             <button
               key={opt.id}
               onClick={() => onSelect(opt.id)}
-              className={`px-3 py-2.5 text-left text-sm font-medium rounded-md border transition-colors whitespace-nowrap truncate ${
+              className={`px-2.5 py-2 text-left text-xs font-medium rounded-[2px] border transition-colors whitespace-nowrap truncate ${
                 active
-                  ? 'bg-[#e85d04]/15 border-[#e85d04] text-white'
-                  : 'bg-[#191d25] border-white/8 text-[#cbd5e1] hover:border-white/25 hover:text-white'
+                  ? 'bg-[#d96b27]/18 border-[#d96b27] text-white'
+                  : 'bg-[#14171c] border-white/8 text-[#b8c0ca] hover:border-white/25 hover:text-white'
               }`}
             >
               {opt.label}
@@ -100,6 +107,40 @@ function OptionGrid<T extends string>({
         })}
       </div>
     </div>
+  );
+}
+
+function ToggleRow({
+  label,
+  description,
+  checked,
+  onToggle,
+}: {
+  label: string;
+  description: string;
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      className="w-full flex items-center justify-between gap-3 px-3 py-2.5 bg-[#14171c] border border-white/10 hover:border-white/25 rounded-[2px] text-left transition-colors"
+    >
+      <div className="min-w-0">
+        <div className="text-xs font-semibold text-[#eceff2]">{label}</div>
+        <div className="text-[11px] text-[#8d95a0] truncate">{description}</div>
+      </div>
+      <span
+        className={`text-[10px] font-mono-num font-bold uppercase px-2 py-0.5 rounded-[2px] border shrink-0 ${
+          checked
+            ? 'bg-[#d96b27]/20 border-[#d96b27] text-[#f29559]'
+            : 'bg-[#0c0e11] border-white/12 text-[#8d95a0]'
+        }`}
+      >
+        {checked ? 'ON' : 'OFF'}
+      </span>
+    </button>
   );
 }
 
@@ -112,46 +153,66 @@ export function CharacterEditor({ character, onChange, onBack }: Props) {
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col md:flex-row">
-      {/* Left Customization Panel */}
-      <div className="pointer-events-auto w-full md:w-[420px] h-full flex flex-col bg-[#0f1218]/92 border-r border-white/10 animate-panel-in">
-        <div className="flex items-center justify-between px-6 py-5 border-b border-white/8">
+      {/* Left Customization Rail */}
+      <div className="pointer-events-auto w-full md:w-[440px] h-full flex flex-col bg-[#0c0e11]/95 border-r border-white/10 animate-panel-in">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-3">
             <button
               onClick={onBack}
-              className="p-2 -ml-2 rounded-md text-[#9ca3af] hover:text-white hover:bg-white/6 transition-colors"
+              className="p-1.5 -ml-1.5 text-[#8d95a0] hover:text-white hover:bg-white/6 rounded-[2px] transition-colors"
               aria-label="Back to menu"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
             <div>
-              <h2 className="font-display text-2xl font-bold tracking-wide text-white leading-none">
-                Character Design
+              <h2 className="font-display text-2xl font-bold tracking-tight uppercase text-white leading-none">
+                Operator Kit
               </h2>
-              <p className="text-xs text-[#8b949e] mt-1">Drag the operator to rotate 360°</p>
+              <p className="text-[11px] text-[#8d95a0] mt-0.5">Drag right side to inspect 360°</p>
             </div>
           </div>
           <button
             onClick={() => onChange({ ...DEFAULT_CHARACTER })}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#cbd5e1] bg-[#191d25] hover:bg-[#232934] border border-white/10 rounded-md transition-colors whitespace-nowrap"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#b8c0ca] bg-[#14171c] hover:bg-[#1c2129] border border-white/10 rounded-[2px] transition-colors whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset
           </button>
         </div>
 
-        {/* Segmented tabs */}
-        <div className="px-6 pt-4 pb-2">
-          <div className="grid grid-cols-3 gap-1 p-1 bg-[#161a22] rounded-md border border-white/8">
+        {/* One-Click Operator Presets Strip */}
+        <div className="px-5 py-2.5 border-b border-white/8 bg-[#0f1216] shrink-0">
+          <div className="text-[10px] font-mono-num uppercase tracking-widest text-[#8d95a0] mb-1.5">
+            Presets
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto scroll-sleek pb-0.5">
+            {OPERATOR_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                onClick={() => onChange({ ...preset.config })}
+                title={preset.subtitle}
+                className="px-2.5 py-1.5 text-[11px] font-medium text-[#d4dae2] bg-[#151920] hover:bg-[#1f2630] border border-white/10 hover:border-[#d96b27] rounded-[2px] whitespace-nowrap shrink-0 transition-colors"
+              >
+                {preset.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="px-5 pt-3 pb-2 shrink-0">
+          <div className="grid grid-cols-4 gap-1 p-0.5 bg-[#12151a] rounded-[2px] border border-white/8">
             {([
-              { id: 'gear', label: 'Tactical Gear' },
-              { id: 'bodycam', label: 'Body Cam' },
+              { id: 'gear', label: 'Gear' },
+              { id: 'details', label: 'Details' },
+              { id: 'bodycam', label: 'Cam' },
               { id: 'colors', label: 'Colors' },
             ] as { id: Tab; label: string }[]).map((t) => (
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
-                className={`py-2 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
-                  tab === t.id ? 'bg-[#e85d04] text-white' : 'text-[#9ca3af] hover:text-white'
+                className={`py-1.5 text-[11px] font-semibold uppercase tracking-wider rounded-[2px] transition-colors whitespace-nowrap ${
+                  tab === t.id ? 'bg-[#d96b27] text-white' : 'text-[#8d95a0] hover:text-white'
                 }`}
               >
                 {t.label}
@@ -160,42 +221,106 @@ export function CharacterEditor({ character, onChange, onBack }: Props) {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto scroll-sleek px-6 py-4 space-y-6">
+        <div className="flex-1 overflow-y-auto scroll-sleek px-5 py-3 space-y-5">
           {tab === 'gear' && (
             <>
               <OptionGrid label="Helmet & Headgear" value={character.helmet} options={HELMET_OPTIONS} onSelect={(v) => update('helmet', v)} />
               <OptionGrid label="Vest & Plate Carrier" value={character.vest} options={VEST_OPTIONS} onSelect={(v) => update('vest', v)} />
               <OptionGrid label="Face & Eyewear" value={character.face} options={FACE_OPTIONS} onSelect={(v) => update('face', v)} />
+              <OptionGrid label="ID Patch" value={character.patch} options={PATCH_OPTIONS} cols={3} onSelect={(v) => update('patch', v)} />
               <OptionGrid label="Communications" value={character.headset} options={HEADSET_OPTIONS} onSelect={(v) => update('headset', v)} />
-              <OptionGrid label="Gloves" value={character.gloves} options={GLOVE_OPTIONS} onSelect={(v) => update('gloves', v)} />
-              <OptionGrid label="Range Backpack" value={character.backpack} options={BACKPACK_OPTIONS} onSelect={(v) => update('backpack', v)} />
+              <OptionGrid label="Gloves" value={character.gloves} options={GLOVE_OPTIONS} cols={3} onSelect={(v) => update('gloves', v)} />
+              <OptionGrid label="Pack & Rig" value={character.backpack} options={BACKPACK_OPTIONS} onSelect={(v) => update('backpack', v)} />
+            </>
+          )}
+
+          {tab === 'details' && (
+            <>
+              <OptionGrid label="Camo Pattern" value={character.camoPattern} options={CAMO_OPTIONS} cols={3} onSelect={(v) => update('camoPattern', v)} />
+              <OptionGrid label="Body Build" value={character.bodyBuild} options={BODY_BUILD_OPTIONS} cols={3} onSelect={(v) => update('bodyBuild', v)} />
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-mono-num uppercase tracking-widest text-[#8d95a0]">Optic / Visor Lens Tint</div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {LENS_TINT_OPTIONS.map((opt) => {
+                    const active = opt.id === character.lensTint;
+                    return (
+                      <button
+                        key={opt.id}
+                        onClick={() => update('lensTint', opt.id)}
+                        className={`p-2 flex flex-col items-center gap-1 rounded-[2px] border text-[10px] font-medium transition-colors ${
+                          active
+                            ? 'bg-[#d96b27]/18 border-[#d96b27] text-white'
+                            : 'bg-[#14171c] border-white/8 text-[#b8c0ca] hover:border-white/25'
+                        }`}
+                      >
+                        <span className="w-5 h-2.5 rounded-[1px] border border-white/20" style={{ backgroundColor: opt.hex }} />
+                        <span className="truncate w-full text-center">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <OptionGrid
+                label="Sidearm Holster Side"
+                value={character.holsterSide}
+                options={[
+                  { id: 'right', label: 'Right Thigh' },
+                  { id: 'left', label: 'Left Thigh' },
+                ]}
+                onSelect={(v) => update('holsterSide', v)}
+              />
+              <div className="space-y-2 pt-1">
+                <div className="text-[10px] font-mono-num uppercase tracking-widest text-[#8d95a0]">Tactical Accessories</div>
+                <ToggleRow
+                  label="Flip Down Quad NVGs"
+                  description="Lowers glowing green night vision optics over eyes"
+                  checked={character.nvgFlippedDown}
+                  onToggle={() => update('nvgFlippedDown', !character.nvgFlippedDown)}
+                />
+                <ToggleRow
+                  label="Hard-Shell Knee Pads"
+                  description="Adds molded protective pads to operator legs"
+                  checked={character.kneePads}
+                  onToggle={() => update('kneePads', !character.kneePads)}
+                />
+                <ToggleRow
+                  label="Duty Belt & Holster Rig"
+                  description="Adds mag pouches, belt hardware & drop-leg holster"
+                  checked={character.beltRig}
+                  onToggle={() => update('beltRig', !character.beltRig)}
+                />
+                <ToggleRow
+                  label="Shoulder Flashlight"
+                  description="Mounts tactical bezel light to right shoulder"
+                  checked={character.shoulderLight}
+                  onToggle={() => update('shoulderLight', !character.shoulderLight)}
+                />
+              </div>
             </>
           )}
 
           {tab === 'bodycam' && (
-            <div className="space-y-6">
-              <div className="p-4 rounded-md bg-[#161a22] border border-white/10 space-y-4">
+            <div className="space-y-4">
+              <div className="p-4 rounded-[2px] bg-[#14171c] border border-white/10 space-y-4">
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <div className="p-2.5 rounded-md bg-[#e85d04]/15 text-[#e85d04]">
-                      <Camera className="w-5 h-5" />
+                    <div className="p-2 rounded-[2px] bg-[#d96b27]/15 text-[#d96b27] border border-[#d96b27]/35">
+                      <Camera className="w-4 h-4" />
                     </div>
                     <div>
                       <div className="text-sm font-semibold text-white">Tactical Body Camera</div>
-                      <p className="text-xs text-[#8b949e] mt-0.5">Visible 3D housing on your operator</p>
+                      <p className="text-[11px] text-[#8d95a0] mt-0.5">3D housing mounted on your operator</p>
                     </div>
                   </div>
                   <button
                     onClick={() => update('bodyCamEnabled', !character.bodyCamEnabled)}
-                    className={`relative w-12 h-6 rounded-full transition-colors shrink-0 ${
-                      character.bodyCamEnabled ? 'bg-[#e85d04]' : 'bg-[#2c3340]'
+                    className={`px-2.5 py-1 text-[10px] font-mono-num font-bold uppercase rounded-[2px] border transition-colors shrink-0 ${
+                      character.bodyCamEnabled
+                        ? 'bg-[#d96b27]/20 border-[#d96b27] text-[#f29559]'
+                        : 'bg-[#0c0e11] border-white/15 text-[#8d95a0]'
                     }`}
                   >
-                    <span
-                      className={`block w-5 h-5 rounded-full bg-white transition-transform transform ${
-                        character.bodyCamEnabled ? 'translate-x-6' : 'translate-x-0.5'
-                      }`}
-                    />
+                    {character.bodyCamEnabled ? 'ON' : 'OFF'}
                   </button>
                 </div>
 
@@ -211,61 +336,39 @@ export function CharacterEditor({ character, onChange, onBack }: Props) {
                 )}
               </div>
 
-              <div className="p-4 rounded-md bg-[#161a22] border border-white/8 text-xs text-[#9ca3af] leading-relaxed">
-                Enable <span className="text-white font-medium">Body Cam HUD Mode</span> in Settings to deploy with a wide-angle body camera lens, timestamp overlay, and subtle walking tilt.
+              <div className="p-3.5 rounded-[2px] bg-[#14171c] border border-white/8 text-xs text-[#8d95a0] leading-relaxed">
+                Toggle <span className="text-white font-medium">Body Cam HUD Mode</span> in Settings for wide-angle lens overlay, timestamp, and subtle walking tilt.
               </div>
             </div>
           )}
 
           {tab === 'colors' && (
-            <div className="space-y-6">
-              <ColorPickerRow
-                label="Shirt Color"
-                value={character.shirtColor}
-                swatches={TACTICAL_SWATCHES}
-                onPick={(hex) => update('shirtColor', hex)}
-              />
-              <ColorPickerRow
-                label="Pants Color"
-                value={character.pantsColor}
-                swatches={TACTICAL_SWATCHES}
-                onPick={(hex) => update('pantsColor', hex)}
-              />
-              <ColorPickerRow
-                label="Vest & Backpack Color"
-                value={character.gearColor}
-                swatches={TACTICAL_SWATCHES}
-                onPick={(hex) => update('gearColor', hex)}
-              />
-              <ColorPickerRow
-                label="Helmet Color"
-                value={character.helmetColor}
-                swatches={TACTICAL_SWATCHES}
-                onPick={(hex) => update('helmetColor', hex)}
-              />
-              <ColorPickerRow
-                label="Skin Tone"
-                value={character.skinTone}
-                swatches={SKIN_SWATCHES}
-                onPick={(hex) => update('skinTone', hex)}
-              />
+            <div className="space-y-5">
+              <ColorPickerRow label="Shirt" value={character.shirtColor} swatches={TACTICAL_SWATCHES} onPick={(hex) => update('shirtColor', hex)} />
+              <ColorPickerRow label="Pants" value={character.pantsColor} swatches={TACTICAL_SWATCHES} onPick={(hex) => update('pantsColor', hex)} />
+              <ColorPickerRow label="Vest & Pack" value={character.gearColor} swatches={TACTICAL_SWATCHES} onPick={(hex) => update('gearColor', hex)} />
+              <ColorPickerRow label="Helmet" value={character.helmetColor} swatches={TACTICAL_SWATCHES} onPick={(hex) => update('helmetColor', hex)} />
+              <ColorPickerRow label="Boots" value={character.bootColor} swatches={TACTICAL_SWATCHES} onPick={(hex) => update('bootColor', hex)} />
+              <ColorPickerRow label="Skin Tone" value={character.skinTone} swatches={SKIN_SWATCHES} onPick={(hex) => update('skinTone', hex)} />
             </div>
           )}
         </div>
 
-        <div className="p-5 border-t border-white/8">
+        <div className="p-4 border-t border-white/10 shrink-0 bg-[#0e1115]">
           <button
             onClick={onBack}
-            className="w-full py-3 rounded-md bg-[#e85d04] hover:bg-[#f97316] text-white font-semibold text-sm transition-colors"
+            className="w-full py-2.5 rounded-[2px] bg-[#d96b27] hover:bg-[#e87932] text-white font-semibold text-xs uppercase tracking-wider transition-colors"
           >
-            Save Operator & Return
+            Save Operator
           </button>
         </div>
       </div>
 
       {/* Right open viewport hint */}
-      <div className="hidden md:flex flex-1 items-end justify-end p-8 pointer-events-none">
-        <div className="text-xs text-[#9ca3af] tracking-wide">Drag anywhere to inspect gear</div>
+      <div className="hidden md:flex flex-1 items-end justify-end p-6 pointer-events-none">
+        <div className="text-[11px] font-mono-num uppercase tracking-wider text-[#8d95a0]">
+          Drag viewport to rotate 360°
+        </div>
       </div>
     </div>
   );

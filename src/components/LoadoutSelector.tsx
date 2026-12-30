@@ -20,6 +20,7 @@ const CATEGORIES: { id: 'all' | WeaponCategory; label: string }[] = [
   { id: 'sniper', label: 'Snipers' },
   { id: 'lmg', label: 'LMGs' },
   { id: 'pistol', label: 'Pistols' },
+  { id: 'heavy', label: 'Heavy' },
 ];
 
 export function LoadoutSelector({

@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Backpack,
+  Boxes,
   Download,
+  Flame,
+  ListChecks,
   Play,
   Settings,
+  Shield,
   User,
   Wrench,
 } from 'lucide-react';
@@ -13,12 +18,16 @@ import { GunsmithMenu } from './components/GunsmithMenu';
 import { LoadoutSelector } from './components/LoadoutSelector';
 import { MapSelector } from './components/MapSelector';
 import { ModeSelector } from './components/ModeSelector';
+import { ModsMenu } from './components/ModsMenu';
+import { ScenarioSelector } from './components/ScenarioSelector';
 import { SettingsMenu } from './components/SettingsMenu';
 import { GameEngine } from './game/GameEngine';
 import { SANDBOX_MAPS, STANDARD_MAPS } from './game/mapsData';
+import { DEFAULT_MODS } from './game/modsData';
+import { SCENARIOS } from './game/scenariosData';
 import type { DummyPersonality } from './game/ragdoll';
 import { loadSaveState, persistSaveState, type SaveState } from './game/storage';
-import { WEAPON_MAP } from './game/weaponsData';
+import { WEAPONS } from './game/weaponsData';
 import type {
   CharacterConfig,
   DummyBehaviorMode,
@@ -26,12 +35,15 @@ import type {
   GameSettings,
   HudTelemetry,
   MapId,
+  ModsState,
+  ScenarioId,
   ScreenId,
   WeaponAttachments,
   WeaponId,
 } from './game/types';
 
 const INITIAL_HUD: HudTelemetry = {
+  armed: false,
   weaponId: 'ak47',
   weaponName: 'AK-47',
   caliber: '7.62×39mm',
@@ -63,6 +75,28 @@ const INITIAL_HUD: HudTelemetry = {
   playerMaxHp: 100,
   playerHurtFlash: 0,
   speechBubbles: [],
+  activeModsCount: 1,
+  nightVisionActive: false,
+  livestreamActive: false,
+  streamViewers: 0,
+  streamLikes: 0,
+  streamElapsed: 0,
+  streamComments: [],
+  isSwatMode: false,
+  scenarioId: null,
+  scenarioTitle: '',
+  scenarioObjective: '',
+  criminalsRemaining: 0,
+  criminalsTotal: 0,
+  suspectsArrested: 0,
+  hostagesSafe: 0,
+  hostagesTotal: 0,
+  missionStatus: 'none',
+  missionElapsed: 0,
+  swatScore: 0,
+  flashbangCount: 3,
+  breachFlash: 0,
+  lastCallout: '',
 };
 
 export default function App() {
@@ -75,7 +109,6 @@ export default function App() {
   const [hud, setHud] = useState<HudTelemetry>(INITIAL_HUD);
   const [ammoSnap, setAmmoSnap] = useState<Record<string, { inMag: number; reserve: number }>>({});
 
-  // Mount Three.js engine once
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
@@ -92,7 +125,8 @@ export default function App() {
             setAmmoSnap(engine.getAmmoSnapshot());
           }
         },
-      }
+      },
+      save.mods
     );
     engineRef.current = engine;
     return () => {
@@ -102,7 +136,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist save state cleanly on changes
   useEffect(() => {
     persistSaveState(save);
   }, [save]);
@@ -125,14 +158,47 @@ export default function App() {
     engineRef.current?.updateSettings(settings);
   };
 
-  const handleSelectGameMode = (gameMode: GameMode, goToLoadout = false) => {
+  const handleToggleMod = (key: keyof ModsState) => {
+    setSave((prev) => {
+      const nextMods: ModsState = { ...prev.mods, [key]: !prev.mods[key] };
+      engineRef.current?.updateMods(nextMods);
+      return { ...prev, mods: nextMods };
+    });
+  };
+
+  const handleEnableChaos = () => {
+    const chaos: ModsState = {
+      livestream: true,
+      lowGravity: true,
+      superKnockback: true,
+      infiniteAmmo: true,
+      rapidFire: true,
+      explosiveRounds: true,
+      megaGore: true,
+      bigDummies: true,
+      godMode: true,
+      nightVision: false,
+      killSlowMo: true,
+      swarmMode: true,
+    };
+    setSave((prev) => ({ ...prev, mods: chaos }));
+    engineRef.current?.updateMods(chaos);
+  };
+
+  const handleResetMods = () => {
+    const nextMods = { ...DEFAULT_MODS };
+    setSave((prev) => ({ ...prev, mods: nextMods }));
+    engineRef.current?.updateMods(nextMods);
+  };
+
+  const handleSelectGameMode = (gameMode: GameMode, nextScreen?: ScreenId) => {
     setSave((prev) => {
       const validList = gameMode === 'sandbox' ? SANDBOX_MAPS : STANDARD_MAPS;
       const nextMap = validList.some((m) => m.id === prev.lastMap) ? prev.lastMap : validList[0].id;
       return { ...prev, gameMode, lastMap: nextMap };
     });
     engineRef.current?.setGameMode(gameMode);
-    if (goToLoadout) navigate('loadout');
+    if (nextScreen) navigate(nextScreen);
   };
 
   const handleSetDummyBehavior = (dummyBehavior: DummyBehaviorMode) => {
@@ -182,7 +248,17 @@ export default function App() {
   const handleDeploy = (mapId: MapId) => {
     setSave((prev) => ({ ...prev, lastMap: mapId }));
     setScreen('playing');
-    engineRef.current?.deployMap(mapId);
+    if (save.gameMode === 'swat') {
+      engineRef.current?.deploySwat(mapId);
+    } else {
+      engineRef.current?.deployMap(mapId);
+    }
+  };
+
+  const handleDeployScenario = (scenarioId: ScenarioId) => {
+    setSave((prev) => ({ ...prev, gameMode: 'scenarios' }));
+    setScreen('playing');
+    engineRef.current?.deployScenario(scenarioId);
   };
 
   const handleTestOnRange = () => {
@@ -191,82 +267,129 @@ export default function App() {
         ? [gunsmithWeapon, ...prev.loadout.filter((x) => x !== gunsmithWeapon)]
         : [gunsmithWeapon, ...prev.loadout].slice(0, 5);
       engineRef.current?.updateLoadout(nextLoadout);
-      return { ...prev, loadout: nextLoadout, lastMap: 'range' };
+      return { ...prev, loadout: nextLoadout, lastMap: 'range', gameMode: 'standard' };
     });
     setScreen('playing');
+    engineRef.current?.setGameMode('standard');
     engineRef.current?.deployMap('range');
   };
 
+  const activeModsCount = Object.values(save.mods).filter(Boolean).length;
+  const totalMaps = STANDARD_MAPS.length + SANDBOX_MAPS.length;
+
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#0b0d10]">
+    <div className="relative w-full h-full overflow-hidden bg-[#0c0e11]">
       {/* Isolated WebGL canvas host */}
       <div ref={mountRef} className="absolute inset-0 z-0" />
 
-      {/* Main Menu Overlay */}
+      {/* Main Menu — Austere Grounded Tactical Rail */}
       {screen === 'menu' && (
-        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between menu-shell overflow-y-auto scroll-sleek bg-gradient-to-r from-[#0b0d10]/88 via-[#0b0d10]/48 to-transparent">
-          <div className="max-w-lg animate-panel-in">
-            <h1 className="font-display menu-title font-bold tracking-tight text-white leading-none">
+        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between menu-shell overflow-y-auto scroll-sleek bg-gradient-to-r from-[#090b0e]/92 via-[#090b0e]/42 to-transparent">
+          <div className="animate-panel-in">
+            <h1 className="font-display menu-title font-bold tracking-tight text-white leading-none uppercase">
               Lolzbox
             </h1>
-            <p className="menu-desc text-sm sm:text-base text-[#cbd5e1] mt-3 max-w-sm leading-relaxed">
-              Realistic tactical ragdoll sandbox. Gear up, customize firearms, pack your bag, and deploy across eleven arenas &amp; Sandbox mode.
-            </p>
+            <div className="mt-1.5 text-[11px] font-mono-num uppercase tracking-widest text-[#8d95a0]">
+              {totalMaps} Maps · {SCENARIOS.length} Operations · {WEAPONS.length} Weapons
+            </div>
 
-            {/* Primary Menu Buttons (auto 2-column compact grid on sideways phones) */}
-            <div className="mt-8 menu-actions pointer-events-auto">
+            <div className="mt-6 menu-actions pointer-events-auto">
               <button
                 onClick={() => navigate('mode')}
-                className="menu-btn-primary flex items-center justify-between px-6 py-4 rounded-sm bg-[#e85d04] hover:bg-[#f97316] text-white font-semibold text-base transition-colors whitespace-nowrap"
+                className="menu-btn-primary flex items-center justify-between px-5 py-3 rounded-[2px] bg-[#d96b27] hover:bg-[#e87932] text-white font-semibold text-sm uppercase tracking-wider transition-colors whitespace-nowrap"
               >
-                <span className="flex items-center gap-3">
-                  <Play className="w-5 h-5 fill-current" />
+                <span className="flex items-center gap-2.5">
+                  <Play className="w-4 h-4 fill-current" />
                   Play
                 </span>
-                <span className="text-xs text-white/80 font-mono-num">
-                  {save.loadout.length} guns
+                <span className="text-[11px] font-mono-num text-white/80">Modes</span>
+              </button>
+
+              <button
+                onClick={() => handleSelectGameMode('swat', 'maps')}
+                className="menu-btn-secondary flex items-center justify-between gap-2 px-4 py-2.5 rounded-[2px] bg-[#131822]/92 hover:bg-[#1c2433] border border-[#3b82f6]/50 text-[#eceff2] font-medium text-xs uppercase tracking-wider transition-colors whitespace-nowrap"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Shield className="w-3.5 h-3.5 text-[#60a5fa] shrink-0" />
+                  SWAT Raid
                 </span>
+              </button>
+
+              <button
+                onClick={() => navigate('scenarios')}
+                className="menu-btn-secondary flex items-center justify-between gap-2 px-4 py-2.5 rounded-[2px] bg-[#131822]/92 hover:bg-[#1c2433] border border-white/10 text-[#eceff2] font-medium text-xs uppercase tracking-wider transition-colors whitespace-nowrap"
+              >
+                <span className="flex items-center gap-2.5">
+                  <ListChecks className="w-3.5 h-3.5 text-[#60a5fa] shrink-0" />
+                  Scenarios
+                </span>
+                <span className="text-[10px] font-mono-num text-[#8d95a0]">{SCENARIOS.length}</span>
+              </button>
+
+              <button
+                onClick={() => handleSelectGameMode('sandbox', 'maps')}
+                className="menu-btn-secondary flex items-center gap-2.5 px-4 py-2.5 rounded-[2px] bg-[#12151a]/92 hover:bg-[#191e26] border border-white/10 text-[#eceff2] font-medium text-xs uppercase tracking-wider transition-colors whitespace-nowrap"
+              >
+                <Boxes className="w-3.5 h-3.5 text-[#34d399] shrink-0" />
+                Sandbox
+              </button>
+
+              <button
+                onClick={() => navigate('loadout')}
+                className="menu-btn-secondary flex items-center gap-2.5 px-4 py-2.5 rounded-[2px] bg-[#12151a]/92 hover:bg-[#191e26] border border-white/10 text-[#eceff2] font-medium text-xs uppercase tracking-wider transition-colors whitespace-nowrap"
+              >
+                <Backpack className="w-3.5 h-3.5 text-[#8d95a0] shrink-0" />
+                Armory
               </button>
 
               <button
                 onClick={() => navigate('character')}
-                className="menu-btn-secondary flex items-center gap-2.5 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors whitespace-nowrap"
+                className="menu-btn-secondary flex items-center gap-2.5 px-4 py-2.5 rounded-[2px] bg-[#12151a]/92 hover:bg-[#191e26] border border-white/10 text-[#eceff2] font-medium text-xs uppercase tracking-wider transition-colors whitespace-nowrap"
               >
-                <User className="w-4 h-4 text-[#e85d04] shrink-0" />
-                Character Design
+                <User className="w-3.5 h-3.5 text-[#8d95a0] shrink-0" />
+                Operator
               </button>
 
               <button
                 onClick={() => handleOpenGunsmithFor(save.loadout[0] ?? 'ak47')}
-                className="menu-btn-secondary flex items-center gap-2.5 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors whitespace-nowrap"
+                className="menu-btn-secondary flex items-center gap-2.5 px-4 py-2.5 rounded-[2px] bg-[#12151a]/92 hover:bg-[#191e26] border border-white/10 text-[#eceff2] font-medium text-xs uppercase tracking-wider transition-colors whitespace-nowrap"
               >
-                <Wrench className="w-4 h-4 text-[#e85d04] shrink-0" />
-                Gunsmith & Range
+                <Wrench className="w-3.5 h-3.5 text-[#8d95a0] shrink-0" />
+                Gunsmith
+              </button>
+
+              <button
+                onClick={() => navigate('mods')}
+                className="menu-btn-secondary flex items-center justify-between gap-2 px-4 py-2.5 rounded-[2px] bg-[#12151a]/92 hover:bg-[#191e26] border border-white/10 text-[#eceff2] font-medium text-xs uppercase tracking-wider transition-colors whitespace-nowrap"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Flame className="w-3.5 h-3.5 text-[#d96b27] shrink-0" />
+                  Mods
+                </span>
+                <span className="text-[10px] font-mono-num text-[#8d95a0]">{activeModsCount} ON</span>
               </button>
 
               <button
                 onClick={() => navigate('settings')}
-                className="menu-btn-secondary flex items-center gap-2.5 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors whitespace-nowrap"
+                className="menu-btn-secondary flex items-center gap-2.5 px-4 py-2.5 rounded-[2px] bg-[#12151a]/92 hover:bg-[#191e26] border border-white/10 text-[#b8c0ca] font-medium text-xs uppercase tracking-wider transition-colors whitespace-nowrap"
               >
-                <Settings className="w-4 h-4 text-[#9ca3af] shrink-0" />
+                <Settings className="w-3.5 h-3.5 text-[#8d95a0] shrink-0" />
                 Settings
               </button>
 
               <button
                 onClick={() => navigate('export')}
-                className="menu-btn-secondary flex items-center gap-2.5 px-6 py-3.5 rounded-md bg-[#161a22]/92 hover:bg-[#1f2530] border border-white/10 text-white font-medium text-sm transition-colors whitespace-nowrap"
+                className="menu-btn-secondary flex items-center gap-2.5 px-4 py-2.5 rounded-[2px] bg-[#12151a]/92 hover:bg-[#191e26] border border-white/10 text-[#b8c0ca] font-medium text-xs uppercase tracking-wider transition-colors whitespace-nowrap"
               >
-                <Download className="w-4 h-4 text-[#9ca3af] shrink-0" />
-                Export & Install
+                <Download className="w-3.5 h-3.5 text-[#8d95a0] shrink-0" />
+                Export &amp; APK
               </button>
             </div>
           </div>
 
-          <div className="flex items-end justify-between text-xs text-[#9ca3af] pt-2">
-            <div className="font-mono-num truncate">
-              Primary: {WEAPON_MAP[save.loadout[0] ?? 'ak47'].name} · {save.character.bodyCamEnabled ? 'Body Cam On' : 'Body Cam Off'}
-            </div>
-            <div className="hidden sm:block shrink-0">Drag operator to rotate</div>
+          <div className="flex items-end justify-between text-[11px] font-mono-num text-[#8d95a0] pt-2">
+            <span>Gore: {save.settings.goreLevel.toUpperCase()} · {activeModsCount} Mods Active</span>
+            <span className="hidden sm:block">Drag operator to rotate</span>
           </div>
         </div>
       )}
@@ -282,7 +405,15 @@ export default function App() {
       {screen === 'mode' && (
         <ModeSelector
           selectedMode={save.gameMode}
-          onSelectMode={(mode) => handleSelectGameMode(mode, true)}
+          onSelectMode={(mode) => handleSelectGameMode(mode, mode === 'swat' ? 'maps' : 'loadout')}
+          onOpenScenarios={() => navigate('scenarios')}
+          onBack={() => navigate('menu')}
+        />
+      )}
+
+      {screen === 'scenarios' && (
+        <ScenarioSelector
+          onDeployScenario={handleDeployScenario}
           onBack={() => navigate('menu')}
         />
       )}
@@ -317,9 +448,19 @@ export default function App() {
           gameMode={save.gameMode}
           selectedMap={save.lastMap}
           onSelectMap={(id) => setSave((prev) => ({ ...prev, lastMap: id }))}
-          onSwitchMode={(mode) => handleSelectGameMode(mode, false)}
+          onSwitchMode={(mode) => handleSelectGameMode(mode)}
           onDeploy={handleDeploy}
-          onBack={() => navigate('loadout')}
+          onBack={() => navigate(save.gameMode === 'swat' ? 'mode' : 'loadout')}
+        />
+      )}
+
+      {screen === 'mods' && (
+        <ModsMenu
+          mods={save.mods}
+          onToggleMod={handleToggleMod}
+          onEnableChaos={handleEnableChaos}
+          onResetMods={handleResetMods}
+          onBack={() => navigate('menu')}
         />
       )}
 
@@ -342,6 +483,8 @@ export default function App() {
           settings={save.settings}
           onToggleBag={() => engineRef.current?.toggleBag()}
           onSwitchWeapon={(slot) => engineRef.current?.switchSlot(slot)}
+          onEquipWeaponId={(id) => engineRef.current?.equipWeaponById(id)}
+          onOpenMods={() => navigate('mods')}
           onSpawnDummy={(personality?: DummyPersonality) => engineRef.current?.spawnDummyInFront(personality)}
           onSetDummyBehavior={handleSetDummyBehavior}
           onToggleDummyVoices={handleToggleDummyVoices}
@@ -355,6 +498,9 @@ export default function App() {
           onTouchFire={(held) => engineRef.current?.setTouchFire(held)}
           onTouchAds={(active) => engineRef.current?.setTouchAds(active)}
           onTriggerReload={() => engineRef.current?.triggerReload()}
+          onThrowFlashbang={() => engineRef.current?.throwFlashbang()}
+          onShoutCompliance={() => engineRef.current?.shoutCompliance()}
+          onDeployScenario={handleDeployScenario}
         />
       )}
     </div>

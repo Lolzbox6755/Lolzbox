@@ -408,6 +408,58 @@ export class TacticalAudio {
     osc.stop(now + 0.21);
   }
 
+  public playExplosion(scale = 1, timeScale = 1): void {
+    this.unlock();
+    if (!this.ctx || !this.noiseBuffer || !this.output) return;
+    const now = this.ctx.currentTime;
+    const slow = Math.max(0.32, Math.min(1, timeScale));
+    const amp = THREE_clamp(scale, 0.35, 1.25);
+
+    // Massive sub-bass shockwave boom
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sawtooth';
+    const subLp = this.ctx.createBiquadFilter();
+    subLp.type = 'lowpass';
+    subLp.frequency.setValueAtTime(220 * slow, now);
+    subLp.frequency.exponentialRampToValueAtTime(34, now + 0.65 / slow);
+    sub.frequency.setValueAtTime(115 * slow, now);
+    sub.frequency.exponentialRampToValueAtTime(18, now + 0.68 / slow);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.95 * amp, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.72 / slow);
+    sub.connect(subLp);
+    subLp.connect(sg);
+    sg.connect(this.output);
+    sub.start(now);
+    sub.stop(now + 0.76 / slow);
+
+    // Saturated roaring blast noise tail
+    const blast = this.ctx.createBufferSource();
+    blast.buffer = this.noiseBuffer;
+    blast.playbackRate.value = 0.62 * slow;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2400 * slow, now);
+    lp.frequency.exponentialRampToValueAtTime(120, now + 0.95 / slow);
+    const drive = this.ctx.createWaveShaper();
+    drive.curve = this.heavyCurve;
+    const bg = this.ctx.createGain();
+    bg.gain.setValueAtTime(0.92 * amp, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 1.05 / slow);
+    blast.connect(lp);
+    lp.connect(drive);
+    drive.connect(bg);
+    bg.connect(this.output);
+    if (this.convolver) {
+      const send = this.ctx.createGain();
+      send.gain.value = 0.95;
+      bg.connect(send);
+      send.connect(this.convolver);
+    }
+    blast.start(now, Math.random() * 0.2);
+    blast.stop(now + 1.15 / slow);
+  }
+
   public speakLine(text: string, mood: 'calm' | 'panic' | 'hostile' | 'pain', enabled: boolean, pitchOffset = 0): void {
     if (!enabled || this.masterVolume * this.sfxVolume < 0.05) return;
     const now = performance.now();
@@ -520,6 +572,59 @@ export class TacticalAudio {
     g.connect(this.output);
     osc.start(now);
     osc.stop(now + 0.3);
+  }
+
+  public playFlashbang(): void {
+    this.unlock();
+    if (!this.ctx || !this.output) return;
+    const now = this.ctx.currentTime;
+    // Concussive stun pop
+    this.playSlideNoise(now, 0.28, 3200, 120, 0.95);
+    const thump = this.ctx.createOscillator();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(190, now);
+    thump.frequency.exponentialRampToValueAtTime(38, now + 0.24);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(0.65, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    thump.connect(tg);
+    tg.connect(this.output);
+    thump.start(now);
+    thump.stop(now + 0.28);
+    // Subtle high ear-ringing tail
+    const ring = this.ctx.createOscillator();
+    ring.type = 'sine';
+    ring.frequency.setValueAtTime(3650, now + 0.04);
+    const rg = this.ctx.createGain();
+    rg.gain.setValueAtTime(0.001, now);
+    rg.gain.linearRampToValueAtTime(0.055, now + 0.08);
+    rg.gain.exponentialRampToValueAtTime(0.0008, now + 1.5);
+    ring.connect(rg);
+    rg.connect(this.output);
+    ring.start(now);
+    ring.stop(now + 1.55);
+  }
+
+  public playRadioChirp(): void {
+    this.unlock();
+    if (!this.ctx || !this.output) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(1480, now);
+    osc.frequency.setValueAtTime(1920, now + 0.04);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1750;
+    bp.Q.value = 3;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.075, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.output);
+    osc.start(now);
+    osc.stop(now + 0.12);
   }
 }
 

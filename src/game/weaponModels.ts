@@ -254,6 +254,203 @@ export function buildWeaponModel(weaponId: WeaponId, att: WeaponAttachments): Bu
     underY = -0.035;
     opticZ = -0.06;
     opticEyeY = 0.112;
+  } else if (weaponId === 'scarh') {
+    const tan = makeMat(finish.id === 'factory' ? '#c2a67a' : finish.primary, 0.25, 0.62);
+    addPart(root, new THREE.BoxGeometry(0.056, 0.088, 0.34), tan, 0, 0.02, -0.1);
+    addPart(root, new THREE.BoxGeometry(0.048, 0.02, 0.44), darkMetal, 0, 0.07, -0.14);
+    addPart(root, new THREE.BoxGeometry(0.048, 0.095, 0.22), tan, 0, 0.01, 0.18);
+    addPart(root, new THREE.BoxGeometry(0.05, 0.105, 0.024), rubber, 0, 0.008, 0.295);
+    addPart(root, new THREE.BoxGeometry(0.034, 0.12, 0.05), polymer, 0, -0.08, 0.02, 0.26);
+    addPart(root, new THREE.BoxGeometry(0.052, 0.068, 0.22), tan, 0, 0.022, -0.36);
+    addPart(root, new THREE.CylinderGeometry(0.013, 0.014, 0.36, 8), darkMetal, 0, 0.028, -0.53, Math.PI / 2);
+    magOrigin.set(0, -0.045, -0.16);
+    addPart(magGroup, new THREE.BoxGeometry(0.038, 0.18, 0.076), darkMetal, 0, -0.075, 0);
+    addPart(boltGroup, new THREE.BoxGeometry(0.014, 0.02, 0.08), darkMetal, 0.036, 0.044, -0.14);
+    railY = 0.082;
+    barrelY = 0.028;
+    barrelZ = -0.71;
+    underZ = -0.34;
+    underY = -0.018;
+    opticZ = -0.07;
+    opticEyeY = 0.114;
+  } else if (weaponId === 'famas') {
+    addPart(root, new THREE.BoxGeometry(0.052, 0.092, 0.38), polymer, 0, 0.01, -0.04);
+    // Tall iconic carry handle bridge
+    addPart(root, new THREE.BoxGeometry(0.034, 0.022, 0.26), polymer, 0, 0.095, -0.07);
+    addPart(root, new THREE.BoxGeometry(0.028, 0.045, 0.034), polymer, 0, 0.07, 0.045);
+    addPart(root, new THREE.BoxGeometry(0.028, 0.045, 0.034), polymer, 0, 0.07, -0.185);
+    addPart(root, new THREE.BoxGeometry(0.034, 0.115, 0.05), polymer, 0, -0.078, -0.04, 0.24);
+    addPart(root, new THREE.CylinderGeometry(0.011, 0.012, 0.34, 8), darkMetal, 0, 0.026, -0.38, Math.PI / 2);
+    // Rear bullpup magazine
+    magOrigin.set(0, -0.05, 0.1);
+    addPart(magGroup, new THREE.BoxGeometry(0.032, 0.18, 0.064), darkMetal, 0, -0.08, 0);
+    addPart(boltGroup, new THREE.BoxGeometry(0.014, 0.032, 0.038), darkMetal, 0, 0.074, -0.07);
+    railY = 0.108;
+    barrelY = 0.026;
+    barrelZ = -0.55;
+    underZ = -0.26;
+    underY = -0.032;
+    opticZ = -0.07;
+    opticEyeY = 0.136;
+  } else if (weaponId === 'p90') {
+    addPart(root, new THREE.BoxGeometry(0.062, 0.11, 0.38), polymer, 0, 0.0, -0.06);
+    addPart(root, new THREE.BoxGeometry(0.058, 0.075, 0.18), polymer, 0, -0.02, 0.16);
+    addPart(root, new THREE.BoxGeometry(0.062, 0.095, 0.022), rubber, 0, -0.015, 0.255);
+    addPart(root, new THREE.CylinderGeometry(0.011, 0.011, 0.18, 8), darkMetal, 0, 0.022, -0.29, Math.PI / 2);
+    // Signature top-mounted horizontal clear mag
+    magOrigin.set(0, 0.066, -0.06);
+    addPart(magGroup, new THREE.BoxGeometry(0.05, 0.026, 0.27), makeMat('#3f4852', 0.35, 0.38), 0, 0, 0);
+    addPart(boltGroup, new THREE.BoxGeometry(0.012, 0.018, 0.05), brass, 0.036, 0.022, -0.15);
+    railY = 0.088;
+    barrelY = 0.022;
+    barrelZ = -0.38;
+    opticZ = -0.12;
+    opticEyeY = 0.118;
+  } else if (weaponId === 'ump45') {
+    addPart(root, new THREE.BoxGeometry(0.054, 0.084, 0.3), metalMain, 0, 0.02, -0.09);
+    addPart(root, new THREE.BoxGeometry(0.024, 0.016, 0.24), polymer, 0, 0.042, 0.16);
+    addPart(root, new THREE.BoxGeometry(0.024, 0.016, 0.24), polymer, 0, -0.025, 0.16, 0.18);
+    addPart(root, new THREE.BoxGeometry(0.038, 0.098, 0.028), rubber, 0, 0.008, 0.27);
+    addPart(root, new THREE.BoxGeometry(0.034, 0.115, 0.048), polymer, 0, -0.075, 0.02, 0.24);
+    addPart(root, new THREE.CylinderGeometry(0.013, 0.013, 0.22, 8), darkMetal, 0, 0.022, -0.34, Math.PI / 2);
+    magOrigin.set(0, -0.055, -0.155);
+    addPart(magGroup, new THREE.BoxGeometry(0.032, 0.22, 0.05), polymer, 0, -0.095, 0);
+    addPart(boltGroup, new THREE.BoxGeometry(0.012, 0.02, 0.06), darkMetal, -0.032, 0.045, -0.2);
+    railY = 0.066;
+    barrelY = 0.022;
+    barrelZ = -0.45;
+    underZ = -0.25;
+    underY = -0.024;
+    opticZ = -0.07;
+    opticEyeY = 0.102;
+  } else if (weaponId === 'spas12') {
+    addPart(root, new THREE.BoxGeometry(0.058, 0.078, 0.3), metalMain, 0, 0.018, -0.09);
+    // Folding skeletal stock bar + shoulder hook
+    addPart(root, new THREE.BoxGeometry(0.032, 0.02, 0.26), darkMetal, 0, 0.025, 0.18);
+    addPart(root, new THREE.BoxGeometry(0.042, 0.095, 0.024), darkMetal, 0, -0.01, 0.3);
+    addPart(root, new THREE.BoxGeometry(0.036, 0.118, 0.05), polymer, 0, -0.08, 0.02, 0.26);
+    // Iconic ventilated barrel heat shield + twin tube
+    addPart(root, new THREE.BoxGeometry(0.054, 0.048, 0.42), darkMetal, 0, 0.036, -0.42);
+    addPart(root, new THREE.CylinderGeometry(0.015, 0.016, 0.56, 8), darkMetal, 0, 0.028, -0.49, Math.PI / 2);
+    addPart(root, new THREE.CylinderGeometry(0.015, 0.015, 0.48, 8), darkMetal, 0, -0.008, -0.44, Math.PI / 2);
+    addPart(magGroup, new THREE.CylinderGeometry(0.011, 0.011, 0.06, 6), makeMat('#b91c1c', 0.2, 0.5), 0, -0.01, -0.2, Math.PI / 2);
+    addPart(boltGroup, new THREE.BoxGeometry(0.012, 0.024, 0.09), brass, 0.034, 0.026, -0.06);
+    railY = 0.062;
+    barrelY = 0.028;
+    barrelZ = -0.77;
+    opticZ = -0.06;
+    opticEyeY = 0.098;
+  } else if (weaponId === 'aa12') {
+    // Bulky blocky white/black full-auto drum shotgun
+    addPart(root, new THREE.BoxGeometry(0.066, 0.105, 0.52), polymer, 0, 0.015, -0.04);
+    addPart(root, new THREE.BoxGeometry(0.068, 0.112, 0.028), rubber, 0, 0.015, 0.23);
+    addPart(root, new THREE.BoxGeometry(0.036, 0.125, 0.052), polymer, 0, -0.088, 0.02, 0.22);
+    addPart(root, new THREE.CylinderGeometry(0.018, 0.019, 0.34, 10), darkMetal, 0, 0.032, -0.45, Math.PI / 2);
+    // Signature huge 20-shell drum mag!
+    magOrigin.set(0, -0.085, -0.15);
+    addPart(magGroup, new THREE.CylinderGeometry(0.092, 0.092, 0.072, 16), darkMetal, 0, -0.06, 0, Math.PI / 2);
+    addPart(magGroup, new THREE.CylinderGeometry(0.076, 0.076, 0.078, 16), makeMat('#2d3542', 0.35, 0.55), 0, -0.06, 0, Math.PI / 2);
+    addPart(boltGroup, new THREE.BoxGeometry(0.012, 0.022, 0.08), brass, 0.038, 0.038, -0.08);
+    railY = 0.072;
+    barrelY = 0.032;
+    barrelZ = -0.62;
+    underZ = -0.34;
+    underY = -0.038;
+    opticZ = -0.06;
+    opticEyeY = 0.108;
+  } else if (weaponId === 'm82') {
+    // Massive Barrett .50 BMG anti-materiel rifle
+    addPart(root, new THREE.BoxGeometry(0.068, 0.098, 0.52), metalMain, 0, 0.018, -0.08);
+    addPart(root, new THREE.BoxGeometry(0.062, 0.102, 0.24), darkMetal, 0, 0.012, 0.28);
+    addPart(root, new THREE.BoxGeometry(0.064, 0.12, 0.028), rubber, 0, 0.008, 0.41);
+    addPart(root, new THREE.BoxGeometry(0.036, 0.125, 0.052), polymer, 0, -0.085, 0.06, 0.24);
+    // Huge fluted barrel + arrowhead tank muzzle brake
+    addPart(root, new THREE.CylinderGeometry(0.02, 0.024, 0.78, 10), darkMetal, 0, 0.032, -0.68, Math.PI / 2);
+    addPart(root, new THREE.BoxGeometry(0.064, 0.044, 0.13), darkMetal, 0, 0.032, -1.08);
+    // Big 10-round .50 mag
+    magOrigin.set(0, -0.055, -0.14);
+    addPart(magGroup, new THREE.BoxGeometry(0.048, 0.19, 0.13), darkMetal, 0, -0.08, 0);
+    addPart(boltGroup, new THREE.CylinderGeometry(0.01, 0.01, 0.06, 6), darkMetal, 0.045, 0.035, 0.02, 0, 0, Math.PI / 2);
+    railY = 0.072;
+    barrelY = 0.032;
+    barrelZ = -1.14;
+    opticZ = -0.08;
+    opticEyeY = 0.12;
+  } else if (weaponId === 'm1911') {
+    const steel = makeMat(finish.id === 'factory' ? '#a5acb6' : finish.primary, 0.88, 0.28);
+    addPart(root, new THREE.BoxGeometry(0.032, 0.042, 0.22), steel, 0, 0.03, -0.08);
+    addPart(root, new THREE.BoxGeometry(0.03, 0.02, 0.2), darkMetal, 0, 0.0, -0.075);
+    addPart(root, new THREE.BoxGeometry(0.032, 0.118, 0.052), wood, 0, -0.062, 0.008, 0.22);
+    magOrigin.set(0, -0.046, 0.008);
+    addPart(magGroup, new THREE.BoxGeometry(0.022, 0.115, 0.042), darkMetal, 0, -0.045, 0, 0.22);
+    addPart(boltGroup, new THREE.BoxGeometry(0.034, 0.034, 0.15), steel, 0, 0.034, -0.05);
+    railY = 0.054;
+    barrelY = 0.034;
+    barrelZ = -0.195;
+    ejectOrigin.set(0.02, 0.044, -0.055);
+    opticZ = -0.06;
+    opticEyeY = 0.082;
+  } else if (weaponId === 'revolver') {
+    const chrome = makeMat(finish.id === 'factory' ? '#d4d8de' : finish.primary, 0.96, 0.18);
+    addPart(root, new THREE.BoxGeometry(0.038, 0.062, 0.11), chrome, 0, 0.022, -0.03);
+    addPart(root, new THREE.CylinderGeometry(0.028, 0.028, 0.062, 10), darkMetal, 0, 0.028, -0.052, Math.PI / 2);
+    // Long ventilated magnum barrel
+    addPart(root, new THREE.BoxGeometry(0.026, 0.044, 0.22), chrome, 0, 0.034, -0.19);
+    // Curved walnut grip
+    addPart(root, new THREE.BoxGeometry(0.032, 0.115, 0.054), wood, 0, -0.065, 0.032, 0.38);
+    magOrigin.set(0, 0.028, -0.052);
+    addPart(boltGroup, new THREE.BoxGeometry(0.012, 0.024, 0.024), darkMetal, 0, 0.058, 0.022, -0.5);
+    railY = 0.06;
+    barrelY = 0.04;
+    barrelZ = -0.3;
+    opticZ = -0.1;
+    opticEyeY = 0.092;
+  } else if (weaponId === 'minigun') {
+    // Iconic 6-barrel rotary M134 Minigun!
+    addPart(root, new THREE.CylinderGeometry(0.068, 0.072, 0.32, 10), darkMetal, 0, 0.018, -0.12, Math.PI / 2);
+    addPart(root, new THREE.BoxGeometry(0.11, 0.08, 0.04), darkMetal, 0, 0.09, -0.16);
+    addPart(root, new THREE.BoxGeometry(0.032, 0.018, 0.18), rubber, 0, 0.12, -0.16, 0, Math.PI / 2); // chainsaw top handle
+    // 6 rotary barrels arranged around ring
+    for (let b = 0; b < 6; b++) {
+      const ang = (b / 6) * Math.PI * 2;
+      addPart(
+        boltGroup,
+        new THREE.CylinderGeometry(0.012, 0.012, 0.62, 6),
+        metalMain,
+        Math.cos(ang) * 0.038,
+        0.018 + Math.sin(ang) * 0.038,
+        -0.56,
+        Math.PI / 2
+      );
+    }
+    addPart(boltGroup, new THREE.CylinderGeometry(0.056, 0.056, 0.024, 12), darkMetal, 0, 0.018, -0.78, Math.PI / 2);
+    addPart(boltGroup, new THREE.CylinderGeometry(0.056, 0.056, 0.024, 12), darkMetal, 0, 0.018, -0.52, Math.PI / 2);
+    // Huge underslung ammo drum
+    magOrigin.set(0, -0.1, -0.12);
+    addPart(magGroup, new THREE.BoxGeometry(0.14, 0.15, 0.18), makeMat('#3a4834', 0.3, 0.65), 0, -0.04, 0);
+    railY = 0.12;
+    barrelY = 0.018;
+    barrelZ = -0.88;
+    opticZ = -0.1;
+    opticEyeY = 0.14;
+  } else if (weaponId === 'rpg7') {
+    // Classic shoulder-fired RPG-7 rocket launcher with tapered olive warhead!
+    const tubeMat = makeMat(finish.id === 'factory' ? '#4f5d42' : finish.primary, 0.3, 0.64);
+    addPart(root, new THREE.CylinderGeometry(0.038, 0.038, 0.96, 10), tubeMat, 0, 0.04, -0.02, Math.PI / 2);
+    addPart(root, new THREE.CylinderGeometry(0.052, 0.04, 0.18, 10), darkMetal, 0, 0.04, 0.48, Math.PI / 2); // rear exhaust flare
+    addPart(root, new THREE.BoxGeometry(0.082, 0.082, 0.24), wood, 0, 0.04, 0.08); // wood heat guard
+    addPart(root, new THREE.BoxGeometry(0.034, 0.13, 0.052), polymer, 0, -0.04, -0.22, 0.22); // front grip
+    addPart(root, new THREE.BoxGeometry(0.034, 0.12, 0.052), polymer, 0, -0.04, -0.42, 0.14); // rear handle
+    // Loaded green PG-7V warhead nose cone sticking out the front
+    magOrigin.set(0, 0.04, -0.58);
+    addPart(magGroup, new THREE.CylinderGeometry(0.022, 0.058, 0.16, 10), tubeMat, 0, 0, -0.05, Math.PI / 2);
+    addPart(magGroup, new THREE.CylinderGeometry(0.058, 0.024, 0.16, 10), tubeMat, 0, 0, -0.2, Math.PI / 2);
+    addPart(magGroup, new THREE.CylinderGeometry(0.012, 0.022, 0.09, 8), darkMetal, 0, 0, -0.32, Math.PI / 2);
+    railY = 0.095;
+    barrelY = 0.04;
+    barrelZ = -0.88;
+    opticZ = -0.2;
+    opticEyeY = 0.125;
   } else {
     // Vector .45
     addPart(root, new THREE.BoxGeometry(0.052, 0.082, 0.26), metalMain, 0, 0.02, -0.07);

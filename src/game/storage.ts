@@ -1,10 +1,12 @@
 import { DEFAULT_CHARACTER } from './characterData';
+import { DEFAULT_MODS } from './modsData';
 import { createInitialAttachmentsMap } from './weaponsData';
 import type {
   CharacterConfig,
   GameMode,
   GameSettings,
   MapId,
+  ModsState,
   WeaponAttachments,
   WeaponId,
 } from './types';
@@ -16,6 +18,7 @@ export interface SaveState {
   lastMap: MapId;
   gameMode: GameMode;
   settings: GameSettings;
+  mods: ModsState;
 }
 
 const STORAGE_KEY = 'lolzbox_save_v2';
@@ -42,11 +45,12 @@ export const DEFAULT_SETTINGS: GameSettings = {
 export function createDefaultSave(): SaveState {
   return {
     character: { ...DEFAULT_CHARACTER },
-    loadout: ['ak47', 'm4a1', 'm870', 'deagle', 'awp'],
+    loadout: ['ak47', 'aa12', 'm82', 'rpg7', 'revolver'],
     attachments: createInitialAttachmentsMap(),
     lastMap: 'range',
     gameMode: 'standard',
     settings: { ...DEFAULT_SETTINGS },
+    mods: { ...DEFAULT_MODS },
   };
 }
 
@@ -64,8 +68,12 @@ export function loadSaveState(): SaveState {
       loadout: validLoadout,
       attachments: { ...fallback.attachments, ...(parsed.attachments ?? {}) },
       lastMap: parsed.lastMap ?? fallback.lastMap,
-      gameMode: parsed.gameMode === 'sandbox' ? 'sandbox' : 'standard',
+      gameMode:
+        parsed.gameMode === 'sandbox' || parsed.gameMode === 'swat' || parsed.gameMode === 'scenarios'
+          ? parsed.gameMode
+          : 'standard',
       settings: { ...fallback.settings, ...(parsed.settings ?? {}) },
+      mods: { ...fallback.mods, ...(parsed.mods ?? {}) },
     };
   } catch {
     return fallback;
